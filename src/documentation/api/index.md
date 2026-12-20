@@ -37,7 +37,7 @@ Function.
 Creates an instance of an anonymous-like subclass of super parameterized with type-args
   (a vector of classes). impls maps a method name to the fn that implements it, e.g.
   {"Invoke" (fn [x y] 0)}; the fn receives the (boxed) arguments of the method.
-<p><sub><a href="https://github.com/masesgroup/NetClj/blob/91232fcf7a4c26a9b87609b84dbfc9c4d854b74a724c421d2c4d9d0f9ee1d25b/src/jvm/clojure/netclj/GenericSupport.clj#L182-L192">Source</a></sub></p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/a7ee58a32fa9f41fe620b28b5fa05d7ca6e096f6abf98d8a7bd8043e5de377fc/src/jvm/clojure/netclj/GenericSupport.clj#L182-L192">Source</a></sub></p>
 
 -----
 # <a name="netclj.netclj">netclj.NetClj</a>
@@ -46,8 +46,9 @@ Creates an instance of an anonymous-like subclass of super parameterized with ty
 Entry point of NetClj: initialization of JCOReflector, and so of JCOBridge.
 
   [`init`](#netclj.netclj/init) is called by the main function of the application before the first use of a reflected
-  class. The runtime must have been extracted and JCOBridge.jar must be in the classpath (see the
-  documentation). The namespace works with every JCOReflector runtime (net462, net10.0, net11.0):
+  class. The runtime must have been prepared (JCOReflector -preparedefaultrt) and JCOBridge.jar must
+  be in the classpath (see the documentation); the options of JCOReflector, such as
+  -preparedefaultrtandrun, are part of the arguments and are interpreted by JCOReflector. The namespace works with every JCOReflector runtime (net462, net10.0, net11.0):
   the JCOReflector class has the same name in all of them.
 
 
@@ -62,4 +63,4 @@ Function.
 
 Forwards the command line arguments to JCOReflector/init, which hands them to JCOBridge.
   `args` is a sequence of strings (the `& args` of -main, possibly nil).
-<p><sub><a href="https://github.com/masesgroup/NetClj/blob/91232fcf7a4c26a9b87609b84dbfc9c4d854b74a724c421d2c4d9d0f9ee1d25b/src/jvm/clojure/netclj/NetClj.clj#L32-L38">Source</a></sub></p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/a7ee58a32fa9f41fe620b28b5fa05d7ca6e096f6abf98d8a7bd8043e5de377fc/src/jvm/clojure/netclj/NetClj.clj#L33-L39">Source</a></sub></p>

@@ -46,7 +46,7 @@ The snapshots of the artifacts are published before each release: use the `-SNAP
 
 ```clojure
 {:mvn/repos {"central-snapshots" {:url "https://central.sonatype.com/repository/maven-snapshots/"}}
- :deps {com.masesgroup/netclj_net10.0 {:mvn/version "0.1.0.0-SNAPSHOT"}}}
+ :deps {com.masesgroup/netclj_net10.0 {:mvn/version "0.2.0.0-SNAPSHOT"}}}
 ```
 
 > [!WARNING]

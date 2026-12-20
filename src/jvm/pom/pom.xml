@@ -54,7 +54,7 @@
 		     accepts an override (JCOREFLECTOR_VERSION). Another version, official or SNAPSHOT, can be used
 		     without touching the file: mvn -Djcoreflector.version=<version>. It is a SNAPSHOT while the
 		     runtime preparation options of 2.0.1.0 are not released: Central does not accept a release of
-		     ClojureNet that depends on a SNAPSHOT, so set the released version before publishing one. -->
+		     NetClj that depends on a SNAPSHOT, so set the released version before publishing one. -->
 		<jcoreflector.version>2.0.1.0-SNAPSHOT</jcoreflector.version>
 		<clojure.version>1.12.8</clojure.version>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

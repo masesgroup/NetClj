@@ -16,6 +16,13 @@ One artifact per supported .NET runtime, like JCOReflector. Each one brings the 
 | **.NET 10** | `com.masesgroup/netclj_net10.0` | [![Maven Central](https://img.shields.io/maven-central/v/com.masesgroup/netclj_net10.0.svg?label=Maven%20Central)](https://central.sonatype.com/artifact/com.masesgroup/netclj_net10.0) | [![Clojars](https://img.shields.io/clojars/v/com.masesgroup/netclj_net10.0.svg?label=Clojars)](https://clojars.org/com.masesgroup/netclj_net10.0) |
 | **.NET 11** | `com.masesgroup/netclj_net11.0` | [![Maven Central](https://img.shields.io/maven-central/v/com.masesgroup/netclj_net11.0.svg?label=Maven%20Central)](https://central.sonatype.com/artifact/com.masesgroup/netclj_net11.0) | [![Clojars](https://img.shields.io/clojars/v/com.masesgroup/netclj_net11.0.svg?label=Clojars)](https://clojars.org/com.masesgroup/netclj_net11.0) |
 
+> [!NOTE]
+> The snapshots of the artifacts are active: the latest changes can be used before the next release by selecting the `SNAPSHOT` version of the artifact. See [Using NetClj](src/documentation/articles/usage.md#using-the-latest-changes-snapshots).
+
+> [!NOTE]
+> This project follows the target framework support of JCOBridge, which in turn follows the Microsoft .NET support lifecycle. Public releases do not take on the maintenance of runtimes that Microsoft no longer supports: when Microsoft ends support for a .NET version, that target is moved to the deprecated artifacts starting with the next JCOBridge release.
+> Need a build for a legacy or out-of-support target, or expert help with .NET and JVM™ integration? See [Professional Support Options](src/documentation/articles/support.md).
+
 ```clojure
 ;; deps.edn
 {:deps {com.masesgroup/netclj_net10.0 {:mvn/version "0.1.0.0"}}}

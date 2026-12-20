@@ -41,12 +41,12 @@ jobs:
       - name: Request a PR to commit changes
         uses: peter-evans/create-pull-request@v8
         with:
-          branch: sync-versions
+          branch: sync-versions-${{ github.run_number }}
           add-paths: src/jvm/deps.edn
           commit-message: Align deps.edn with the versions of src/jvm/pom/pom.xml
           title: Align deps.edn with the versions of src/jvm/pom/pom.xml
           body: Automated alignment of the versions of Clojure and JCOReflector in deps.edn after a change of the reference pom
           reviewers: masesdevelopers
           assignees: masesdevelopers
-          labels: enhancement, java, clojure, ClojureNet
+          labels: enhancement, java, clojure, NetClj
           delete-branch: true

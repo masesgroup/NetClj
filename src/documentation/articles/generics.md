@@ -113,6 +113,12 @@ The other rules:
                                             [[(system.Object.) (system.Object.)]])]
   [(.getCount lst) (.getCount dict)])           ; => [1 1]
 
+;; the same collections with the constructors: the initial elements are added with the right Add
+(let [^List_1 lst (gs/new-list system.Object [(system.Object.)])
+      ^Dictionary_2 dict (gs/new-dictionary system.Object system.Object
+                                            [[(system.Object.) (system.Object.)]])]
+  [(.getCount lst) (.getCount dict)])           ; => [1 1]
+
 ;; a Comparison<System.Object> delegate implemented by a Clojure function
 (def comparison
   (gs/delegate Comparison_1 [system.Object] (fn [x y] 0)))

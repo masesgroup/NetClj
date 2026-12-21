@@ -27,9 +27,22 @@ NetClj fills that gap with the namespace `netclj.GenericSupport`, which generate
 
 - `super` is the generated generic class to instantiate, for example `List_1` or `Comparison_1`.
 - `type-args` is a vector of classes, one for each type parameter, for example `[system.Object]`. Each one must satisfy the `IJCOBridgeReflected` bound: see [What to expect from the generic classes](#what-to-expect-from-the-generic-classes).
-- `impls` is an optional map from a method name to the Clojure function that implements it, for example `{"Invoke" (fn [x y] 0)}`. It is meant for delegates and for the classes whose virtual methods must be overridden from Clojure. The function receives the boxed arguments of the method.
+- `impls` is an optional map from a method name to the Clojure function that implements it, for example `{"Invoke" (fn [x y] 0)}`. It is meant for the classes whose virtual methods must be overridden from Clojure; for the delegates, which have the single method `Invoke`, use [`delegate`](#the-delegate-function). The function receives the boxed arguments of the method.
 
 The return value is an instance of a public subclass of `super`, with a no-argument constructor and the `Signature` attribute `Super<TypeArg1, ...>`.
+
+## The `delegate` function
+
+```clojure
+(gs/delegate super type-args f)
+```
+
+A generic delegate (`Comparison_1`, `Action_1`, `Predicate_1`, `Func_N`, ...) has the single method `Invoke`, so the `impls` map is not needed: `delegate` is `new-generic` with `{"Invoke" f}`.
+
+- `super` and `type-args` are the same as in `new-generic`.
+- `f` is the Clojure function that implements `Invoke`. It receives the boxed arguments and its result is converted to the return type of `Invoke`: `void` discards it, `boolean` and `char` are unboxed, the other primitives go through `java.lang.Number`, and reference types are cast.
+- The generated class is the one of `new-generic`, so delegates of the same class and type arguments share it.
+- An `IllegalArgumentException` is thrown if `f` is not a function, or if `super` has no overridable `Invoke` method.
 
 ## Examples
 
@@ -54,11 +67,10 @@ The return value is an instance of a public subclass of `super`, with a no-argum
 
 ;; a Comparison<System.Object> delegate implemented by a Clojure function
 (def comparison
-  (gs/new-generic Comparison_1 [system.Object]
-                  {"Invoke" (fn [x y] 0)}))
+  (gs/delegate Comparison_1 [system.Object] (fn [x y] 0)))
 ```
 
-A generic delegate is created in the same way as a generic class: the helper is all that is needed, whichever base class is involved. The delegate can be passed to the .NET methods that take it, for example `List<T>.Sort`: this call is the one that needs the selection by reflection described in [Overload resolution](#limits-of-the-helper), because Clojure would bind it to `Sort(IComparer_1)`:
+A generic delegate is created with `delegate`, which is a shortcut of `new-generic` with the `Invoke` method as the only entry of `impls`. The delegate can be passed to the .NET methods that take it, for example `List<T>.Sort`: this call is the one that needs the selection by reflection described in [Overload resolution](#limits-of-the-helper), because Clojure would bind it to `Sort(IComparer_1)`:
 
 ```clojure
 (let [sort-method (.getMethod List_1 "Sort" (into-array Class [Comparison_1]))]

@@ -113,6 +113,7 @@ jobs:
       matrix_win_os: ${{ steps.set-matrix-os.outputs.matrix_win }}
       matrix_linux_os: ${{ steps.set-matrix-os.outputs.matrix_linux }}
       matrix_mac_os: ${{ steps.set-matrix-os.outputs.matrix_mac }}
+      matrix_build: ${{ steps.set-build-matrix.outputs.matrix_build }}
     steps:
       - id: set-flags
         run: |
@@ -162,10 +163,199 @@ jobs:
             echo "matrix_mac=['macos-15']" >> $GITHUB_OUTPUT
           fi
 
+      # one build job per framework: net462 needs Windows, the others are built on Linux
+      - id: set-build-matrix
+        run: |
+          M='{"include":[{"framework":"net10.0","os":"ubuntu-24.04"},{"framework":"net11.0","os":"ubuntu-24.04"}'
+          if [[ "${{ steps.set-flags.outputs.run_windows }}" == "true" ]]; then
+            M="$M,{\"framework\":\"net462\",\"os\":\"windows-2025\"}"
+          fi
+          echo "matrix_build=$M]}" >> $GITHUB_OUTPUT
+
+  # ======================== BUILD ONCE PER FRAMEWORK ========================
+  # Resolves the dependencies, AOT compiles the Clojure sources/tests and stores everything in the cache of this run:
+  #  - src/jvm/target/clj-bundle/lib : every jar of the classpath (the directories are packed in jars), OS independent
+  #  - src/jvm/target/test-classes   : AOT compiled classes
+  # The test jobs only restore it: no Clojure CLI, no Maven download, no recompilation.
+  build_clojure:
+    if: needs.prepare_matrix_data.outputs.run_windows == 'true' || needs.prepare_matrix_data.outputs.run_linux == 'true' || needs.prepare_matrix_data.outputs.run_macos == 'true'
+    needs: [ prepare_matrix_data ]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare_matrix_data.outputs.matrix_build) }}
+    name: Build Clojure (${{ matrix.framework }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Support long paths
+        if: runner.os == 'Windows'
+        run: git config --system core.longpaths true
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: '1'
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.framework == 'net10.0'
+        with:
+          dotnet-version: '10.x'
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.framework == 'net11.0'
+        with:
+          dotnet-version: '11.x'
+
+      - name: Set up JDK distribution
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: 'maven'
+          cache-dependency-path: src/jvm/pom/pom.xml # the pom_<framework>.xml are generated from it
+
+      - name: Install Official Clojure CLI (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -L -O https://github.com/clojure/brew-install/releases/latest/download/linux-install.sh
+          chmod +x linux-install.sh && sudo ./linux-install.sh
+
+      - name: Install Official Clojure CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/clojure/brew-install/releases/latest/download/win-install.ps1" -OutFile "win-install.ps1"
+          .\win-install.ps1 -Prefix "C:\Program Files\WindowsPowerShell\Modules"
+
+      - name: Prepare JCOBridge CoreCLRVersion
+        if: matrix.framework != 'net462'
+        shell: bash
+        run: |
+          if [[ "${{ matrix.framework }}" == "net10.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=10" >> $GITHUB_ENV; fi
+          if [[ "${{ matrix.framework }}" == "net11.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=11" >> $GITHUB_ENV; fi
+
+      - name: Verify Package Build (${{ matrix.framework }}) (Linux)
+        if: runner.os == 'Linux'
+        working-directory: src/jvm
+        run: |
+          for i in 1 2 3 4; do
+            clojure -T:build generate-poms :framework '"${{ matrix.framework }}"' && clojure -T:build package-jars :framework '"${{ matrix.framework }}"' && break
+            if [ "$i" -eq 4 ]; then exit 1; fi
+            echo "Attempt $i failed: waiting before the next one"; sleep $((i * 20))
+          done
+
+      - name: Verify Package Build (${{ matrix.framework }}) (Windows)
+        if: runner.os == 'Windows'
+        working-directory: src/jvm
+        shell: pwsh
+        run: |
+          foreach ($i in 1..4) {
+            clj -T:build generate-poms :framework '"${{ matrix.framework }}"'
+            if ($LASTEXITCODE -eq 0) { clj -T:build package-jars :framework '"${{ matrix.framework }}"' }
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds (20 * $i)
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: AOT compile Clojure and create the bundle (Linux)
+        if: runner.os == 'Linux'
+        working-directory: src/jvm
+        env:
+          JCOREFLECTOR_VERSION: ${{ inputs.JCOReflectorVersion }}
+        run: |
+          mkdir -p target/test-classes target/clj-bundle/lib
+          ns_of() { sed -e 's|^\./||' -e 's|\.clj$||' -e 's|/|.|g'; }
+          mapfile -t SRC_NS < <(cd clojure && find . -name '*.clj' | ns_of)
+          mapfile -t TEST_NS < <(cd ../../tests/jvm && find . -name '*.clj' | ns_of)
+          echo "AOT Compiling: ${SRC_NS[*]} ${TEST_NS[*]}"
+
+          BASE_CP=""
+          for i in 1 2 3 4; do
+            BASE_CP="$(clojure -T:build classpath :framework '"${{ matrix.framework }}"')" && break
+            if [ "$i" -eq 4 ]; then exit 1; fi
+            echo "Attempt $i failed: waiting before the next one"; sleep $((i * 20))
+          done
+
+          # every jar of the classpath is copied in the bundle, the directories are packed in a jar (relocatable on any OS)
+          n=0
+          while IFS= read -r e; do
+            [ -z "$e" ] && continue
+            if [ -f "$e" ]; then
+              cp -f "$e" target/clj-bundle/lib/
+            elif [ -d "$e" ]; then
+              n=$((n + 1)); echo "Packing classpath directory: $e"
+              jar cf "target/clj-bundle/lib/dir_$n.jar" -C "$e" . || echo "::warning::unable to pack $e"
+            fi
+          done < <(echo "$BASE_CP" | tr ':' '\n')
+          ls -la target/clj-bundle/lib
+
+          # the runtime embedded in the JCOReflector jar is extracted into ./runtime (JCOBridge.jar and the native libraries)
+          JCOREFLECTOR_JAR="$(ls target/clj-bundle/lib/jcoreflector_*.jar | head -1)"
+          RT_DIR="$(java -cp "$JCOREFLECTOR_JAR" org.mases.jcobridge.netreflection.JCOReflector -preparedefaultrt)"
+          if [ -z "$RT_DIR" ]; then echo "Failed JCOReflector -preparedefaultrt"; exit 1; fi
+          CP="$PWD/target/clj-bundle/lib/*:$(cd ../../tests/jvm && pwd):$RT_DIR/JCOBridge.jar"
+          java -cp "$CP:$PWD/target/test-classes" -Dclojure.compile.path="$PWD/target/test-classes" clojure.lang.Compile "${SRC_NS[@]}" "${TEST_NS[@]}"
+
+      - name: AOT compile Clojure and create the bundle (Windows)
+        if: runner.os == 'Windows'
+        working-directory: src/jvm
+        shell: pwsh
+        env:
+          JCOREFLECTOR_VERSION: ${{ inputs.JCOReflectorVersion }}
+        run: |
+          New-Item -ItemType Directory -Force target/test-classes | Out-Null
+          New-Item -ItemType Directory -Force target/clj-bundle/lib | Out-Null
+          $lib = (Resolve-Path target/clj-bundle/lib).Path
+          $srcRoot = (Resolve-Path clojure).Path
+          $testRoot = (Resolve-Path ../../tests/jvm).Path
+
+          $srcNamespaces = @(Get-ChildItem $srcRoot -Filter *.clj -Recurse | ForEach-Object {
+              $_.FullName.Substring($srcRoot.Length + 1) -replace '\.clj$','' -replace '[\\/]','.'
+          })
+          $testNamespaces = @(Get-ChildItem $testRoot -Filter *.clj -Recurse | ForEach-Object {
+              $_.FullName.Substring($testRoot.Length + 1) -replace '\.clj$','' -replace '[\\/]','.'
+          })
+          $allNamespaces = $srcNamespaces + $testNamespaces
+          Write-Host "AOT Compiling: $($allNamespaces -join ' ')"
+
+          $cpBase = $null
+          foreach ($i in 1..4) {
+            $cpBase = clj -T:build classpath :framework '"${{ matrix.framework }}"'
+            if ($LASTEXITCODE -eq 0 -and $cpBase) { break }
+            Start-Sleep -Seconds (20 * $i)
+          }
+          if ($LASTEXITCODE -ne 0 -or -not $cpBase) { throw "Unable to resolve the classpath" }
+
+          # every jar of the classpath is copied in the bundle, the directories are packed in a jar (relocatable on any OS)
+          $n = 0
+          foreach ($e in ($cpBase -split ';')) {
+            if (-not $e) { continue }
+            if (Test-Path $e -PathType Leaf) { Copy-Item $e $lib -Force }
+            elseif (Test-Path $e -PathType Container) {
+              $n++; Write-Host "Packing classpath directory: $e"
+              & jar cf (Join-Path $lib "dir_$n.jar") -C $e .
+            }
+          }
+          Get-ChildItem $lib | Format-Table Name, Length
+
+          $jcoreflector = (Get-ChildItem $lib -Filter 'jcoreflector_*.jar' | Select-Object -First 1).FullName
+          $rtDir = (& java -cp $jcoreflector org.mases.jcobridge.netreflection.JCOReflector -preparedefaultrt | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $rtDir) { throw "Failed JCOReflector -preparedefaultrt (exit=$LASTEXITCODE, output='$rtDir')" }
+          $cp = "$lib/*;$testRoot;$(Join-Path $rtDir 'JCOBridge.jar')"
+          java -cp "$cp;target/test-classes" "-Dclojure.compile.path=target/test-classes" clojure.lang.Compile @allNamespaces
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save Clojure bundle in cache (${{ matrix.framework }})
+        uses: actions/cache/save@v6
+        with:
+          enableCrossOsArchive: true
+          path: |
+            ./src/jvm/target/clj-bundle/
+            ./src/jvm/target/test-classes/
+          key: NetClj_${{ github.run_number }}_${{ github.run_attempt }}_${{ matrix.framework }}_${{ github.sha }}
+
   # ======================== WINDOWS BUILD & TEST ========================
   build_and_test_windows:
     if: needs.prepare_matrix_data.outputs.run_windows == 'true'
-    needs: [ prepare_matrix_data ]
+    needs: [ prepare_matrix_data, build_clojure ]
     strategy:
       fail-fast: false
       matrix:
@@ -232,14 +422,6 @@ jobs:
         with:
           distribution: ${{ matrix.jdk_vendor }}
           java-version: ${{ matrix.jdk_version }}
-          cache: 'maven'
-          cache-dependency-path: src/jvm/pom/pom.xml # the pom_<framework>.xml are generated from it
-
-      - name: Install Official Clojure CLI (Windows)
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri "https://github.com/clojure/brew-install/releases/latest/download/win-install.ps1" -OutFile "win-install.ps1"
-          .\win-install.ps1 -Prefix "C:\Program Files\WindowsPowerShell\Modules"
 
       - name: Prepare JCOBridge CoreCLRVersion
         if: matrix.framework != 'net462'
@@ -248,59 +430,36 @@ jobs:
           if [[ "${{ matrix.framework }}" == "net10.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=10" >> $GITHUB_ENV; fi
           if [[ "${{ matrix.framework }}" == "net11.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=11" >> $GITHUB_ENV; fi
 
-      - name: Verify Package Build (${{ matrix.framework }})
-        working-directory: src/jvm
-        shell: pwsh
-        run: |
-          foreach ($i in 1..4) {
-            clj -T:build generate-poms :framework '"${{ matrix.framework }}"'
-            if ($LASTEXITCODE -eq 0) { clj -T:build package-jars :framework '"${{ matrix.framework }}"' }
-            if ($LASTEXITCODE -eq 0) { break }
-            Start-Sleep -Seconds (20 * $i)
-          }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Restore Clojure bundle from cache (${{ matrix.framework }})
+        uses: actions/cache/restore@v6
+        with:
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+          path: |
+            ./src/jvm/target/clj-bundle/
+            ./src/jvm/target/test-classes/
+          key: NetClj_${{ github.run_number }}_${{ github.run_attempt }}_${{ matrix.framework }}_${{ github.sha }}
 
-      - name: Compile and Run Clojure Tests (Windows)
+      - name: Run Clojure Tests (Windows)
         working-directory: src/jvm
         shell: pwsh
         continue-on-error: ${{ inputs.ForceExecution == true || matrix.framework == 'net462' }}
-        env:
-          JCOREFLECTOR_VERSION: ${{ inputs.JCOReflectorVersion }}
         run: |
-          New-Item -ItemType Directory -Force target/test-classes | Out-Null
-          $srcRoot = (Resolve-Path clojure).Path
+          $lib = (Resolve-Path target/clj-bundle/lib).Path
           $testRoot = (Resolve-Path ../../tests/jvm).Path
+          $classes = (Resolve-Path target/test-classes).Path
 
-          $srcNamespaces = @(Get-ChildItem $srcRoot -Filter *.clj -Recurse | ForEach-Object {
-              $_.FullName.Substring($srcRoot.Length + 1) -replace '\.clj$','' -replace '[\\/]','.'
-          })
-          $testNamespaces = @(Get-ChildItem $testRoot -Filter *.clj -Recurse | ForEach-Object {
-              $_.FullName.Substring($testRoot.Length + 1) -replace '\.clj$','' -replace '[\\/]','.'
-          })
-
-          $allNamespaces = $srcNamespaces + $testNamespaces
-          Write-Host "AOT Compiling: $($allNamespaces -join ' ')"
+          if (@(Get-ChildItem $testRoot -Filter *.clj -Recurse).Count -eq 0) { Write-Host "No tests found"; exit 0 }
 
           # the runtime embedded in the JCOReflector jar is extracted into ./runtime (JCOBridge.jar and the native libraries)
-          $cpBase = $null
-          foreach ($i in 1..4) {
-            $cpBase = clj -T:build classpath :framework '"${{ matrix.framework }}"'
-            if ($LASTEXITCODE -eq 0 -and $cpBase) { break }
-            Start-Sleep -Seconds (20 * $i)
-          }
-          if ($LASTEXITCODE -ne 0 -or -not $cpBase) { throw "Unable to resolve the classpath" }
-          $jcoreflector = ($cpBase -split ';' | Where-Object { $_ -match 'jcoreflector_' } | Select-Object -First 1)
+          $jcoreflector = (Get-ChildItem $lib -Filter 'jcoreflector_*.jar' | Select-Object -First 1).FullName
           $rtDir = (& java -cp $jcoreflector org.mases.jcobridge.netreflection.JCOReflector -preparedefaultrt | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or -not $rtDir) { throw "Failed JCOReflector -preparedefaultrt (exit=$LASTEXITCODE, output='$rtDir')" }
-          $cp = "$cpBase;$testRoot;$(Join-Path $rtDir 'JCOBridge.jar')"
-          java -cp "$cp;target/test-classes" "-Dclojure.compile.path=target/test-classes" clojure.lang.Compile @allNamespaces
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          if ($testNamespaces.Count -eq 0) { Write-Host "No tests found"; exit 0 }
+          $cp = "$lib/*;$testRoot;$(Join-Path $rtDir 'JCOBridge.jar');$classes"
 
           # tests are the classes listed in .github/workflows/jvm_tests.list (see run_jvm_tests.py)
           $env:TESTS_LANG = "clojure"
-          $env:TESTS_RUNNER = "java -cp `"$cp;target/test-classes`""
+          $env:TESTS_RUNNER = "java -cp `"$cp`""
           $env:FORCE_EXECUTION = "${{ inputs.ForceExecution }}"
           python ../../.github/workflows/run_jvm_tests.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -315,7 +474,7 @@ jobs:
   # ======================== LINUX BUILD & TEST ========================
   build_and_test_linux:
     if: needs.prepare_matrix_data.outputs.run_linux == 'true'
-    needs: [ prepare_matrix_data ]
+    needs: [ prepare_matrix_data, build_clojure ]
     strategy:
       fail-fast: false
       matrix:
@@ -351,57 +510,37 @@ jobs:
         with:
           distribution: ${{ matrix.jdk_vendor }}
           java-version: ${{ matrix.jdk_version }}
-          cache: 'maven'
-          cache-dependency-path: src/jvm/pom/pom.xml # the pom_<framework>.xml are generated from it
-
-      - name: Install Official Clojure CLI (Linux)
-        run: |
-          curl -L -O https://github.com/clojure/brew-install/releases/latest/download/linux-install.sh
-          chmod +x linux-install.sh && sudo ./linux-install.sh
 
       - name: Prepare JCOBridge CoreCLRVersion
         run: |
           if [[ "${{ matrix.framework }}" == "net10.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=10" >> $GITHUB_ENV; fi
           if [[ "${{ matrix.framework }}" == "net11.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=11" >> $GITHUB_ENV; fi
 
-      - name: Verify Package Build (${{ matrix.framework }})
-        working-directory: src/jvm
-        run: |
-          for i in 1 2 3 4; do
-            clojure -T:build generate-poms :framework '"${{ matrix.framework }}"' && clojure -T:build package-jars :framework '"${{ matrix.framework }}"' && break
-            if [ "$i" -eq 4 ]; then exit 1; fi
-            echo "Attempt $i failed: waiting before the next one"; sleep $((i * 20))
-          done
+      - name: Restore Clojure bundle from cache (${{ matrix.framework }})
+        uses: actions/cache/restore@v6
+        with:
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+          path: |
+            ./src/jvm/target/clj-bundle/
+            ./src/jvm/target/test-classes/
+          key: NetClj_${{ github.run_number }}_${{ github.run_attempt }}_${{ matrix.framework }}_${{ github.sha }}
 
-      - name: Compile and Run Clojure Tests (Linux)
+      - name: Run Clojure Tests (Linux)
         working-directory: src/jvm
         continue-on-error: ${{ inputs.ForceExecution == true }}
-        env:
-          JCOREFLECTOR_VERSION: ${{ inputs.JCOReflectorVersion }}
         run: |
-          mkdir -p target/test-classes
-          ns_of() { sed -e 's|^\./||' -e 's|\.clj$||' -e 's|/|.|g'; }
-          mapfile -t SRC_NS < <(cd clojure && find . -name '*.clj' | ns_of)
-          mapfile -t TEST_NS < <(cd ../../tests/jvm && find . -name '*.clj' | ns_of)
-          echo "AOT Compiling: ${SRC_NS[*]} ${TEST_NS[*]}"
+          TESTS_DIR="$(cd ../../tests/jvm && pwd)"
+          if [ -z "$(find "$TESTS_DIR" -name '*.clj' | head -1)" ]; then echo "No tests found"; exit 0; fi
 
           # the runtime embedded in the JCOReflector jar is extracted into ./runtime (JCOBridge.jar and the native libraries)
-          BASE_CP=""
-          for i in 1 2 3 4; do
-            BASE_CP="$(clojure -T:build classpath :framework '"${{ matrix.framework }}"')" && break
-            if [ "$i" -eq 4 ]; then exit 1; fi
-            echo "Attempt $i failed: waiting before the next one"; sleep $((i * 20))
-          done
-          JCOREFLECTOR_JAR="$(echo "$BASE_CP" | tr ':' '\n' | grep -m1 'jcoreflector_')"
+          JCOREFLECTOR_JAR="$(ls "$PWD"/target/clj-bundle/lib/jcoreflector_*.jar | head -1)"
           RT_DIR="$(java -cp "$JCOREFLECTOR_JAR" org.mases.jcobridge.netreflection.JCOReflector -preparedefaultrt)"
           if [ -z "$RT_DIR" ]; then echo "Failed JCOReflector -preparedefaultrt"; exit 1; fi
-          CP="$BASE_CP:$(cd ../../tests/jvm && pwd):$RT_DIR/JCOBridge.jar"
-          java -cp "$CP:$PWD/target/test-classes" -Dclojure.compile.path="$PWD/target/test-classes" clojure.lang.Compile "${SRC_NS[@]}" "${TEST_NS[@]}"
-
-          if [ ${#TEST_NS[@]} -eq 0 ]; then echo "No tests found"; exit 0; fi
+          CP="$PWD/target/clj-bundle/lib/*:$TESTS_DIR:$RT_DIR/JCOBridge.jar:$PWD/target/test-classes"
 
           # tests are the classes listed in .github/workflows/jvm_tests.list (see run_jvm_tests.py)
-          TESTS_LANG=clojure TESTS_RUNNER="java -cp \"$CP:$PWD/target/test-classes\"" FORCE_EXECUTION=${{ inputs.ForceExecution }} python3 ../../.github/workflows/run_jvm_tests.py
+          TESTS_LANG=clojure TESTS_RUNNER="java -cp \"$CP\"" FORCE_EXECUTION=${{ inputs.ForceExecution }} python3 ../../.github/workflows/run_jvm_tests.py
 
       - uses: actions/upload-artifact@v7
         with:
@@ -413,7 +552,7 @@ jobs:
   # ======================== MACOS BUILD & TEST ========================
   build_and_test_macos:
     if: needs.prepare_matrix_data.outputs.run_macos == 'true'
-    needs: [ prepare_matrix_data ]
+    needs: [ prepare_matrix_data, build_clojure ]
     strategy:
       fail-fast: false
       matrix:
@@ -449,58 +588,37 @@ jobs:
         with:
           distribution: ${{ matrix.jdk_vendor }}
           java-version: ${{ matrix.jdk_version }}
-          cache: 'maven'
-          cache-dependency-path: src/jvm/pom/pom.xml # the pom_<framework>.xml are generated from it
-
-      - name: Install Official Clojure CLI (macOS)
-        run: brew install clojure/tools/clojure
 
       - name: Prepare JCOBridge CoreCLRVersion
         run: |
           if [[ "${{ matrix.framework }}" == "net10.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=10" >> $GITHUB_ENV; fi
           if [[ "${{ matrix.framework }}" == "net11.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=11" >> $GITHUB_ENV; fi
 
-      - name: Verify Package Build (${{ matrix.framework }})
-        working-directory: src/jvm
-        run: |
-          for i in 1 2 3 4; do
-            clojure -T:build generate-poms :framework '"${{ matrix.framework }}"' && clojure -T:build package-jars :framework '"${{ matrix.framework }}"' && break
-            if [ "$i" -eq 4 ]; then exit 1; fi
-            echo "Attempt $i failed: waiting before the next one"; sleep $((i * 20))
-          done
+      - name: Restore Clojure bundle from cache (${{ matrix.framework }})
+        uses: actions/cache/restore@v6
+        with:
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+          path: |
+            ./src/jvm/target/clj-bundle/
+            ./src/jvm/target/test-classes/
+          key: NetClj_${{ github.run_number }}_${{ github.run_attempt }}_${{ matrix.framework }}_${{ github.sha }}
 
-      - name: Compile and Run Clojure Tests (macOS)
+      - name: Run Clojure Tests (macOS)
         working-directory: src/jvm
         continue-on-error: ${{ inputs.ForceExecution == true }}
-        env:
-          JCOREFLECTOR_VERSION: ${{ inputs.JCOReflectorVersion }}
         run: |
-          mkdir -p target/test-classes
-          ns_of() { sed -e 's|^\./||' -e 's|\.clj$||' -e 's|/|.|g'; }
-          # macOS ships bash 3.2 (no mapfile)
-          SRC_NS=()
-          while IFS= read -r ns || [ -n "$ns" ]; do SRC_NS+=("$ns"); done < <(cd clojure && find . -name '*.clj' | ns_of)
-          TEST_NS=()
-          while IFS= read -r ns || [ -n "$ns" ]; do TEST_NS+=("$ns"); done < <(cd ../../tests/jvm && find . -name '*.clj' | ns_of)
-          echo "AOT Compiling: ${SRC_NS[*]} ${TEST_NS[*]}"
+          TESTS_DIR="$(cd ../../tests/jvm && pwd)"
+          if [ -z "$(find "$TESTS_DIR" -name '*.clj' | head -1)" ]; then echo "No tests found"; exit 0; fi
 
           # the runtime embedded in the JCOReflector jar is extracted into ./runtime (JCOBridge.jar and the native libraries)
-          BASE_CP=""
-          for i in 1 2 3 4; do
-            BASE_CP="$(clojure -T:build classpath :framework '"${{ matrix.framework }}"')" && break
-            if [ "$i" -eq 4 ]; then exit 1; fi
-            echo "Attempt $i failed: waiting before the next one"; sleep $((i * 20))
-          done
-          JCOREFLECTOR_JAR="$(echo "$BASE_CP" | tr ':' '\n' | grep -m1 'jcoreflector_')"
+          JCOREFLECTOR_JAR="$(ls "$PWD"/target/clj-bundle/lib/jcoreflector_*.jar | head -1)"
           RT_DIR="$(java -cp "$JCOREFLECTOR_JAR" org.mases.jcobridge.netreflection.JCOReflector -preparedefaultrt)"
           if [ -z "$RT_DIR" ]; then echo "Failed JCOReflector -preparedefaultrt"; exit 1; fi
-          CP="$BASE_CP:$(cd ../../tests/jvm && pwd):$RT_DIR/JCOBridge.jar"
-          java -cp "$CP:$PWD/target/test-classes" -Dclojure.compile.path="$PWD/target/test-classes" clojure.lang.Compile "${SRC_NS[@]}" "${TEST_NS[@]}"
-
-          if [ ${#TEST_NS[@]} -eq 0 ]; then echo "No tests found"; exit 0; fi
+          CP="$PWD/target/clj-bundle/lib/*:$TESTS_DIR:$RT_DIR/JCOBridge.jar:$PWD/target/test-classes"
 
           # tests are the classes listed in .github/workflows/jvm_tests.list (see run_jvm_tests.py)
-          TESTS_LANG=clojure TESTS_RUNNER="java -cp \"$CP:$PWD/target/test-classes\"" FORCE_EXECUTION=${{ inputs.ForceExecution }} python3 ../../.github/workflows/run_jvm_tests.py
+          TESTS_LANG=clojure TESTS_RUNNER="java -cp \"$CP\"" FORCE_EXECUTION=${{ inputs.ForceExecution }} python3 ../../.github/workflows/run_jvm_tests.py
 
       - uses: actions/upload-artifact@v7
         with:
@@ -508,3 +626,32 @@ jobs:
           name: Errors_macos_${{ matrix.os }}${{ matrix.framework }}${{ matrix.jdk_vendor }}${{ matrix.jdk_version }}
           path: ./**/hs_err*
           retention-days: 1
+
+  # ======================== CLEAN THE CACHES OF THIS RUN ========================
+  final_cleanup:
+    needs: [ build_clojure, build_and_test_windows, build_and_test_linux, build_and_test_macos ]
+    if: ${{ always() && needs.build_clojure.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: '1'
+
+      - name: Clear caches
+        run: |
+          gh extension install actions/gh-actions-cache
+          echo "Fetching list of cache key"
+          cacheKeysForRun=$(gh actions-cache list --key NetClj_${{ github.run_number }}_${{ github.run_attempt }}_ | cut -f 1 )
+          ## Setting this to not fail the workflow while deleting cache keys.
+          set +e
+          echo "Deleting caches..."
+          for cacheKey in $cacheKeysForRun
+          do
+              gh actions-cache delete $cacheKey --confirm
+          done
+          echo "Done"
+        env:
+          GH_TOKEN: ${{ github.token }}

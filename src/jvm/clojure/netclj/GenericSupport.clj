@@ -27,10 +27,12 @@
   an anonymous generic subclass: a public no-arg subclass whose Signature is
   Super<TypeArg1, ...>. Methods named in `impls` are overridden and forwarded to Clojure fns.
 
-  Entry points: `new-generic`, `delegate` for the generic delegates, and `new-list`, `new-dictionary`
-  and `new-hash-set` for the common collections. The namespace does not depend on any JCOReflector
+  Entry points: `new-generic`, `delegate` for the generic delegates, `new-list`, `new-dictionary`
+  and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
+  of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
   collection classes are looked up by name when the constructors are called."
+  (:require [clojure.string :as string])
   (:import [clojure.asm ClassWriter Opcodes Type]
            [clojure.lang RT]
            [java.lang.reflect InvocationTargetException Method Modifier TypeVariable]))
@@ -219,30 +221,123 @@
               (str "Class " class-name " not found: is the JCOReflector artifact of the runtime in the classpath?")
               e)))))
 
-(defn- generic-add*
-  "The public method Add of cls declared with type variables, Add(T) or Add(K, V): the one that javac
-  selects through the generic parameters, and not an explicit-interface overload, which Clojure would
-  prefer because it is more specific and which throws UnsupportedOperationException."
-  ^Method [^Class cls]
-  (or (->> (.getMethods cls)
-           (filter (fn [^Method m]
-                     (let [ptypes (.getGenericParameterTypes m)]
-                       (and (= "Add" (.getName m))
-                            (pos? (alength ptypes))
-                            (every? #(instance? TypeVariable %) ptypes)))))
-           first)
+(defn- arg-matches?
+  "True if the value a can be passed to a parameter of type p. Numbers are accepted for the primitive
+  parameters, as Clojure does: the integral ones only from integral values."
+  [^Class p a]
+  (cond
+    (nil? a) (not (.isPrimitive p))
+    (.isPrimitive p) (condp identical? p
+                       Boolean/TYPE (instance? Boolean a)
+                       Character/TYPE (instance? Character a)
+                       Double/TYPE (instance? Number a)
+                       Float/TYPE (instance? Number a)
+                       (or (instance? Long a) (instance? Integer a) (instance? Short a) (instance? Byte a)))
+    :else (.isAssignableFrom p (class a))))
+
+(defn- coerce-arg
+  "The value a in the form that Method.invoke needs for a parameter of type p."
+  [^Class p a]
+  (condp identical? p
+    Integer/TYPE (int a)
+    Long/TYPE (long a)
+    Short/TYPE (short a)
+    Byte/TYPE (byte a)
+    Double/TYPE (double a)
+    Float/TYPE (float a)
+    a))
+
+(defn- applicable? [^Method m args]
+  (let [ptypes (.getParameterTypes m)]
+    (and (= (alength ptypes) (count args))
+         (every? true? (map arg-matches? ptypes args)))))
+
+(defn- uses-type-variable?
+  "True if a parameter of m is declared with a type variable, as Add(T) or Add(K, V)."
+  [^Method m]
+  (boolean (some #(instance? TypeVariable %) (.getGenericParameterTypes m))))
+
+(defn- more-specific? [^Method a ^Method b]
+  (every? true? (map (fn [^Class pa ^Class pb] (.isAssignableFrom pb pa))
+                     (.getParameterTypes a) (.getParameterTypes b))))
+
+(defn- methods-named [^Class cls ^String method-name static?]
+  (->> (.getMethods cls)
+       (filter (fn [^Method m]
+                 (and (= method-name (.getName m))
+                      (= static? (Modifier/isStatic (.getModifiers m)))
+                      (not (.isBridge m))
+                      (not (.isSynthetic m)))))))
+
+(defn- describe-args [args]
+  (str "(" (string/join ", " (map #(if (nil? %) "null" (.getName (class %))) args)) ")"))
+
+(defn- select-method
+  "The overload that javac would select: among the applicable methods, the ones declared with the type
+  variables of the class (Add(T)) win over the ones that Clojure would find more specific because of the
+  erasure, such as the explicit-interface Add(...) that throws UnsupportedOperationException; then the
+  most specific one is taken."
+  ^Method [^Class cls ^String method-name static? args]
+  (let [named      (methods-named cls method-name static?)
+        candidates (vec (filter #(applicable? % args) named))
+        generic    (filterv uses-type-variable? candidates)
+        pool       (if (seq generic) generic candidates)
+        best       (filterv (fn [m] (every? #(or (identical? m %) (more-specific? m %)) pool)) pool)
+        listing    (fn [ms] (string/join "; " (map #(.toGenericString ^Method %) ms)))]
+    (cond
+      (empty? candidates)
       (throw (IllegalArgumentException.
-              (str "No Add method with generic parameters in " (.getName cls))))))
+              (str "No applicable method " method-name (describe-args args) " in " (.getName cls)
+                   ". Methods with that name: " (if (seq named) (listing named) "none"))))
+      (= 1 (count best)) (first best)
+      :else
+      (throw (IllegalArgumentException.
+              (str "Ambiguous call " method-name (describe-args args) " in " (.getName cls)
+                   ". Candidates: " (listing pool)))))))
 
-(def ^:private generic-add (memoize generic-add*))
+(def ^:private method-cache (atom {}))
 
-(defn- add!
-  "Calls the generic Add of coll; an exception of the .NET side is rethrown as it is."
-  [coll & args]
+(defn- resolve-method ^Method [^Class cls ^String method-name static? args]
+  (let [k [cls static? method-name (mapv #(when (some? %) (class %)) args)]]
+    (or (get @method-cache k)
+        (let [m (select-method cls method-name static? args)]
+          (swap! method-cache assoc k m)
+          m))))
+
+(defn- call-method
+  "Calls m: an exception of the .NET side is rethrown as it is."
+  [^Method m target args]
   (try
-    (.invoke ^Method (generic-add (class coll)) coll (object-array args))
+    (.invoke m target (object-array (map coerce-arg (.getParameterTypes m) args)))
     (catch InvocationTargetException e
       (throw (.getCause e)))))
+
+(defn invoke
+  "Calls the instance method method-name of obj with the overload that javac would select, which
+  Clojure cannot find because it sees only the erased signatures:
+
+    (invoke lst \"Add\" (system.Object.))   ; no type hint on the argument
+    (invoke lst \"Sort\" comparison)        ; no reflection by hand
+    (invoke lst \"Insert\" 0 x)             ; a Clojure number for an int parameter
+
+  The method is selected by the number and by the classes of the arguments (nil matches any
+  reference type), then cached: the same call shape does not search it again. An
+  IllegalArgumentException lists the candidates if no method is applicable or if the call is
+  ambiguous. The value returned is the one of the method, nil for void."
+  [obj method-name & args]
+  (when (nil? obj)
+    (throw (IllegalArgumentException. (str "Cannot call " method-name " on nil"))))
+  (call-method (resolve-method (class obj) method-name false args) obj args))
+
+(defn invoke-static
+  "Like invoke, for a static method of the class cls: (invoke-static UInt32 \"Parse\" \"7\")."
+  [^Class cls method-name & args]
+  (call-method (resolve-method cls method-name true args) nil args))
+
+(defn- add!
+  "Adds the elements to a generic collection with its generic Add."
+  [coll & args]
+  (apply invoke coll "Add" args))
 
 (defn new-list
   "Creates a System.Collections.Generic.List<T>, where T is elem-class (a reflected class, for

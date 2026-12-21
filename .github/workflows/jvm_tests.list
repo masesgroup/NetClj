@@ -37,6 +37,7 @@ generics.GenericCollectionAddAndGet -preparedefaultrtandrun
 generics.GenericComparisonDelegateSortsAList -preparedefaultrtandrun
 generics.GenericDelegateHelper -preparedefaultrtandrun
 generics.GenericCollections -preparedefaultrtandrun
+generics.GenericInvoke -preparedefaultrtandrun
 generics.GenericDictionaryWithTwoTypeArguments -preparedefaultrtandrun
 generics.GenericExceptionExposesBoundType -preparedefaultrtandrun
 generics.MissingAnonymousSubclassFails -preparedefaultrtandrun

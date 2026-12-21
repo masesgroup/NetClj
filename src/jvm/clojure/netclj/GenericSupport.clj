@@ -27,10 +27,13 @@
   an anonymous generic subclass: a public no-arg subclass whose Signature is
   Super<TypeArg1, ...>. Methods named in `impls` are overridden and forwarded to Clojure fns.
 
-  Entry points: `new-generic` and, for the generic delegates, `delegate`. The namespace does not depend on any JCOReflector runtime
-  (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure."
+  Entry points: `new-generic`, `delegate` for the generic delegates, and `new-list`, `new-dictionary`
+  and `new-hash-set` for the common collections. The namespace does not depend on any JCOReflector
+  runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
+  collection classes are looked up by name when the constructors are called."
   (:import [clojure.asm ClassWriter Opcodes Type]
-           [java.lang.reflect Method Modifier]))
+           [clojure.lang RT]
+           [java.lang.reflect InvocationTargetException Method Modifier TypeVariable]))
 
 (def ^:private cache (atom {}))
 (def ^:private counter (atom 0))
@@ -207,3 +210,78 @@
     (throw (IllegalArgumentException.
             (str "The implementation of " delegate-method " must be a function, got " (class f)))))
   (new-generic super type-args {delegate-method f}))
+
+(defn- class-by-name ^Class [^String class-name]
+  (try
+    (RT/classForName class-name)
+    (catch ClassNotFoundException e
+      (throw (IllegalArgumentException.
+              (str "Class " class-name " not found: is the JCOReflector artifact of the runtime in the classpath?")
+              e)))))
+
+(defn- generic-add*
+  "The public method Add of cls declared with type variables, Add(T) or Add(K, V): the one that javac
+  selects through the generic parameters, and not an explicit-interface overload, which Clojure would
+  prefer because it is more specific and which throws UnsupportedOperationException."
+  ^Method [^Class cls]
+  (or (->> (.getMethods cls)
+           (filter (fn [^Method m]
+                     (let [ptypes (.getGenericParameterTypes m)]
+                       (and (= "Add" (.getName m))
+                            (pos? (alength ptypes))
+                            (every? #(instance? TypeVariable %) ptypes)))))
+           first)
+      (throw (IllegalArgumentException.
+              (str "No Add method with generic parameters in " (.getName cls))))))
+
+(def ^:private generic-add (memoize generic-add*))
+
+(defn- add!
+  "Calls the generic Add of coll; an exception of the .NET side is rethrown as it is."
+  [coll & args]
+  (try
+    (.invoke ^Method (generic-add (class coll)) coll (object-array args))
+    (catch InvocationTargetException e
+      (throw (.getCause e)))))
+
+(defn new-list
+  "Creates a System.Collections.Generic.List<T>, where T is elem-class (a reflected class, for
+  example system.Object or system.UInt32), optionally with the initial elements of the collection
+  elems, whose items must be instances of reflected classes:
+
+    (new-list system.Object)
+    (new-list system.UInt32 [(UInt32/Parse \"1\") (UInt32/Parse \"2\")])
+
+  The result is a List_1: hint it as such to call its methods."
+  ([elem-class]
+   (new-generic (class-by-name "system.collections.generic.List_1") [elem-class]))
+  ([elem-class elems]
+   (let [lst (new-list elem-class)]
+     (doseq [e elems] (add! lst e))
+     lst)))
+
+(defn new-hash-set
+  "Creates a System.Collections.Generic.HashSet<T>, where T is elem-class, optionally with the
+  initial elements elems: (new-hash-set system.Object [a b]). The elements follow the rules of
+  new-list, and the result is a HashSet_1."
+  ([elem-class]
+   (new-generic (class-by-name "system.collections.generic.HashSet_1") [elem-class]))
+  ([elem-class elems]
+   (let [hs (new-hash-set elem-class)]
+     (doseq [e elems] (add! hs e))
+     hs)))
+
+(defn new-dictionary
+  "Creates a System.Collections.Generic.Dictionary<TKey, TValue>, where TKey is key-class and
+  TValue is value-class, optionally with the initial entries: a map or a sequence of [key value]
+  pairs, whose keys and values must be instances of reflected classes:
+
+    (new-dictionary system.Object system.Object [[k1 v1] [k2 v2]])
+
+  The result is a Dictionary_2."
+  ([key-class value-class]
+   (new-generic (class-by-name "system.collections.generic.Dictionary_2") [key-class value-class]))
+  ([key-class value-class entries]
+   (let [dict (new-dictionary key-class value-class)]
+     (doseq [[k v] entries] (add! dict k v))
+     dict)))

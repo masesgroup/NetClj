@@ -22,7 +22,7 @@
 
 (ns generics.MissingAnonymousSubclassFails
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [system Console Environment]
            [system.collections.generic List_1]))
 
@@ -43,7 +43,7 @@
       (throw (AssertionError. "Expected construction without {} to fail")))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-missing-anonymous-subclass-fails)
     (Console/WriteLine "Exiting with success")

@@ -23,7 +23,7 @@
 (ns generics.AnonymousSubclassConstruction
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [system Console Environment]
            [system.collections.generic List_1]))
 
@@ -35,7 +35,7 @@
       (throw (AssertionError. "Expected a non-null List_1 instance")))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-anonymous-subclass-construction)
     (Console/WriteLine "Exiting with success")

@@ -23,7 +23,7 @@
 (ns nettest.HelloNETSocketClientAsync
   (:require nettest.ConnectCallback nettest.SendCallback
             nettest.ReceiveCallback nettest.StateObject
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import (nettest ConnectCallback ReceiveCallback SendCallback StateObject)
            (org.mases.jcobridge.netreflection NetObject)
            (system Console)
@@ -105,7 +105,7 @@
       (Console/WriteLine (.getMessage e)))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (reset! connectDone (ManualResetEvent. false))
     (reset! sendDone (ManualResetEvent. false))

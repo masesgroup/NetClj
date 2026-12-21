@@ -23,7 +23,7 @@
 (ns generics.GenericClosedEventHandlerTypeIsResolved
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system AppDomain Console Environment EventHandler_1 FormatException Int32]
@@ -61,7 +61,7 @@
       (throw (AssertionError. "The Java handler was never invoked")))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-closed-event-handler-type-is-resolved)
     (Console/WriteLine "Exiting with success")

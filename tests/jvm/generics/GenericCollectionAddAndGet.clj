@@ -23,7 +23,7 @@
 (ns generics.GenericCollectionAddAndGet
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected]
            [system Console Environment Guid]
            [system.collections.generic List_1]))
@@ -47,7 +47,7 @@
         (throw (AssertionError. "Fetched element differs from the added on"))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-collection-add-and-get)
     (Console/WriteLine "Exiting with success")

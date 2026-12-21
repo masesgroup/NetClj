@@ -22,7 +22,7 @@
 
 (ns generics.EqualsGenericRenameOnEqualityComparer
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected JCOReflector]
            [system Console Environment]))
 
@@ -50,7 +50,7 @@
       (assert-missing equatable "Equals" IJCOBridgeReflected))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-equals-generic-rename-on-equality-comparer)
     (Console/WriteLine "Exiting with success")

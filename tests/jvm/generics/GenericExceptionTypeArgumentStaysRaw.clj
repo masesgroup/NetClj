@@ -22,7 +22,7 @@
 
 (ns generics.GenericExceptionTypeArgumentStaysRaw
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Console Environment]
            [system.collections.generic IEnumerable_1]
@@ -37,7 +37,7 @@
       (throw (AssertionError. (str "IEnumerable<Exception> must stay the raw IEnumerable_1, got " parameter))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-exception-type-argument-stays-raw)
     (Console/WriteLine "Exiting with success")

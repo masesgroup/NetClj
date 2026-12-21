@@ -21,7 +21,7 @@
 ;;  SOFTWARE.
 
 (ns hierarchy.HelloHierarchy
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import (org.mases.jcobridge.netreflection JCORefOut)
            (system Console Environment)
            (system.io File FileMode FileNotFoundException FileStream SeekOrigin Stream)
@@ -31,7 +31,7 @@
    :main true))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (let [fileinputname  "input.txt"
           fileoutputname "output.txt"

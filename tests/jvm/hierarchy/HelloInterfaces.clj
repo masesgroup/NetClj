@@ -21,7 +21,7 @@
 ;;  SOFTWARE.
 
 (ns hierarchy.HelloInterfaces
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import (org.mases.jcobridge.netreflection NetObject)
            (system Console Environment)
            (system.collections IDictionary IList SortedList))
@@ -30,7 +30,7 @@
    :main true))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     ;; Create and populate a sorted array
     (let [sr (SortedList.)]

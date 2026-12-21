@@ -22,7 +22,7 @@
 
 (ns generics.GenericNestedConstructedArgumentsAreResolved
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected JCOReflector NetObject]
            [system Console Environment]
@@ -55,7 +55,7 @@
                 (throw (AssertionError. (str "Expected type variable " expected " of the dictionary, got " argument)))))))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-nested-constructed-arguments-are-resolved)
     (Console/WriteLine "Exiting with success")

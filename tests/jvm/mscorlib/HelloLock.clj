@@ -21,7 +21,7 @@
 ;;  SOFTWARE.
 
 (ns mscorlib.HelloLock
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import (java.util.concurrent.atomic AtomicBoolean)
            (org.mases.jcobridge.netreflection JCORefOut)
            (system.threading Monitor))
@@ -30,7 +30,7 @@
    :main true))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (let [object     (system.Object.)
           lockTaken  (AtomicBoolean. false)]

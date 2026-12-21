@@ -22,7 +22,7 @@
 
 (ns mscorlib.HelloNETEvent
   (:require mscorlib.TimerElapsed
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import (mscorlib TimerElapsed)
            (system Console Environment)
            (system.threading ThreadStart)
@@ -32,7 +32,7 @@
    :main true))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (with-open [^Timer timer (Timer.)]
       (let [elapsed (TimerElapsed.)

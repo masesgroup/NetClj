@@ -24,7 +24,7 @@
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
             [generics.TestSupport :as ts]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Console Environment EventHandler_1 Progress_1]))
 
@@ -39,7 +39,7 @@
                            EventHandler_1 Progress_1 "T"))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-constructed-event-handler-type-is-resolved)
     (Console/WriteLine "Exiting with success")

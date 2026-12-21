@@ -77,6 +77,23 @@
       (gs/invoke lst "Add" (system.Object.)))
     (assert-equals "count after three Add" 3 (.getCount ^List_1 lst))))
 
+;; nil matches any reference type: Add and Contains have also an explicit-interface overload that
+;; accepts it, but the one declared with the type variable wins, so the null reaches the .NET list.
+(defn- test-nil-argument []
+  (let [lst (gs/new-list system.Object)]
+    (assert-equals "Contains(null) on an empty list" false (gs/invoke lst "Contains" nil))
+    (gs/invoke lst "Add" nil)
+    (assert-equals "count after Add(null)" 1 (.getCount ^List_1 lst))
+    (assert-equals "Contains(null) after Add(null)" true (gs/invoke lst "Contains" nil))))
+
+;; nil does not choose between overloads that are equally specific: Sort(Comparison_1) and
+;; Sort(IComparer_1) are both applicable, so the call is an error that lists them. The method is
+;; never called.
+(defn- test-nil-with-equally-specific-overloads []
+  (let [lst (gs/new-list system.Object)]
+    (assert-illegal-argument "nil for Sort(Comparison_1) or Sort(IComparer_1)"
+                             #(gs/invoke lst "Sort" nil))))
+
 (defn- test-wrong-calls-are-reported []
   (let [lst (gs/new-list system.Object)]
     (assert-illegal-argument "An unknown method" #(gs/invoke lst "NoSuchMethod"))
@@ -91,6 +108,8 @@
     (test-sort-with-a-delegate)
     (test-static-method)
     (test-the-same-call-twice)
+    (test-nil-argument)
+    (test-nil-with-equally-specific-overloads)
     (test-wrong-calls-are-reported)
     (Console/WriteLine "Exiting with success")
     (Environment/Exit 0)

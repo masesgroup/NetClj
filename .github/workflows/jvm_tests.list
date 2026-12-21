@@ -63,3 +63,4 @@ mscorlib.HelloIterator -preparedefaultrtandrun
 # --- refout ------------------------------------------------------------------
 refout.HelloRefOutBase -preparedefaultrtandrun
 refout.HelloRefOut -preparedefaultrtandrun
+refout.HelloFormatException -preparedefaultrtandrun

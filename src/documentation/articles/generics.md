@@ -44,6 +44,22 @@ A generic delegate (`Comparison_1`, `Action_1`, `Predicate_1`, `Func_N`, ...) ha
 - The generated class is the one of `new-generic`, so delegates of the same class and type arguments share it.
 - An `IllegalArgumentException` is thrown if `f` is not a function, or if `super` has no overridable `Invoke` method.
 
+## The collection constructors
+
+```clojure
+(gs/new-list elem-class)                  (gs/new-list elem-class elems)
+(gs/new-hash-set elem-class)              (gs/new-hash-set elem-class elems)
+(gs/new-dictionary key-class value-class) (gs/new-dictionary key-class value-class entries)
+```
+
+They create a `List<T>`, a `HashSet<T>` and a `Dictionary<TKey, TValue>`, optionally with the initial content.
+
+- The type arguments are reflected classes, like in `new-generic`: for example `system.Object` or `system.UInt32`.
+- `elems` is any sequence of instances of reflected classes. `entries` is a map or a sequence of `[key value]` pairs, with keys and values that are instances of reflected classes. An element of another kind, such as a Clojure number, is rejected with an `IllegalArgumentException`.
+- The elements are added with the generic `Add(T)` or `Add(K, V)`: the helper looks for the method declared with type variables once for each class, and never uses the explicit-interface overload that Clojure would bind (see [Overload resolution](#limits-of-the-helper)).
+- The result is an instance of `List_1`, `HashSet_1` or `Dictionary_2`: hint it as such to call its methods.
+- The classes are looked up by name when the function is called: the artifact of the runtime must be in the classpath, otherwise an `IllegalArgumentException` says which class is missing.
+
 ## Examples
 
 ```clojure
@@ -64,6 +80,12 @@ A generic delegate (`Comparison_1`, `Action_1`, `Predicate_1`, `Func_N`, ...) ha
 (let [^Dictionary_2 dict (gs/new-generic Dictionary_2 [system.Object system.Object])]
   (.Add dict ^IJCOBridgeReflected (system.Object.) ^IJCOBridgeReflected (system.Object.))
   (.getCount dict))                             ; => 1
+
+;; the same collections with the constructors: the initial elements are added with the right Add
+(let [^List_1 lst (gs/new-list system.Object [(system.Object.)])
+      ^Dictionary_2 dict (gs/new-dictionary system.Object system.Object
+                                            [[(system.Object.) (system.Object.)]])]
+  [(.getCount lst) (.getCount dict)])           ; => [1 1]
 
 ;; a Comparison<System.Object> delegate implemented by a Clojure function
 (def comparison
@@ -110,6 +132,6 @@ The members of a class mirror the framework the artifact was generated from: a m
 - **No-argument constructor only.** `new-generic` calls the constructor without arguments of the generated class: the constructors with arguments, such as the one of `Dictionary<TKey,TValue>` that takes a capacity, are not reachable through it.
 - **Plain type arguments only.** The generated `Signature` lists every type argument as a simple class, so a parameterized type argument (`List<List<Foo>>`) cannot be expressed. JCOReflector agrees: it throws an `IllegalArgumentException` ("unsupported generic argument") for anything that is not a plain class.
 - **Overrides are selected by name.** If several overridable methods have the same name, the helper picks the first non-bridge one it finds in the hierarchy: one entry of `impls` cannot target a specific overload.
-- **Overload resolution.** Clojure sees only the erased signatures, so a call that `javac` resolves through the generic parameter (`Add(T)`) can be bound by Clojure to a more specific overload, for example an explicit-interface `Add(...)`, which throws `UnsupportedOperationException`. Hinting the arguments as `IJCOBridgeReflected`, as in the examples, forces the intended overload. When no hint is enough (`List_1.Sort` with a `Comparison_1`), select the method by reflection.
+- **Overload resolution.** Clojure sees only the erased signatures, so a call that `javac` resolves through the generic parameter (`Add(T)`) can be bound by Clojure to a more specific overload, for example an explicit-interface `Add(...)`, which throws `UnsupportedOperationException`. Hinting the arguments as `IJCOBridgeReflected`, as in the examples, forces the intended overload; the [collection constructors](#the-collection-constructors) already do it for the initial elements. When no hint is enough (`List_1.Sort` with a `Comparison_1`), select the method by reflection.
 - **Instances only.** The helper does not make reachable the static members or the method-level type parameters that JCOReflector does not reflect.
 - **It may change.** The helper is new and the generics support of JCOReflector is experimental.

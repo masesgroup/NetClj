@@ -27,7 +27,7 @@
   an anonymous generic subclass: a public no-arg subclass whose Signature is
   Super<TypeArg1, ...>. Methods named in `impls` are overridden and forwarded to Clojure fns.
 
-  Entry point: `new-generic`. The namespace does not depend on any JCOReflector runtime
+  Entry points: `new-generic` and, for the generic delegates, `delegate`. The namespace does not depend on any JCOReflector runtime
   (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure."
   (:import [clojure.asm ClassWriter Opcodes Type]
            [java.lang.reflect Method Modifier]))
@@ -190,3 +190,20 @@
      (.set (.getField cls "impl") obj
            (fn [method-name args] (apply (get impls method-name) args)))
      obj)))
+
+(def ^:private delegate-method "Invoke")
+
+(defn delegate
+  "Creates an instance of the generic delegate class `super` parameterized with `type-args` (a
+  vector of classes), whose method Invoke calls the Clojure fn `f`:
+
+    (delegate Comparison_1 [system.Object] (fn [a b] 0))
+
+  It is `new-generic` with {\"Invoke\" f}: same cache, the fn receives the (boxed) arguments and its
+  result is converted to the return type of Invoke (void, boolean, numbers and objects).
+  IllegalArgumentException if `f` is not a function or `super` has no overridable Invoke method."
+  [^Class super type-args f]
+  (when-not (ifn? f)
+    (throw (IllegalArgumentException.
+            (str "The implementation of " delegate-method " must be a function, got " (class f)))))
+  (new-generic super type-args {delegate-method f}))

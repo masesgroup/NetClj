@@ -23,7 +23,7 @@
 (ns generics.GenericComparisonDelegateSortsAList
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [java.util.concurrent.atomic AtomicInteger]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected JCORefOut]
            [system Comparison_1 Console Environment UInt32]
@@ -50,10 +50,10 @@
         b (system.Object.)]
     (.Add lst ^IJCOBridgeReflected a)
     (.Add lst ^IJCOBridgeReflected b)
-    (let [^Comparison_1 comparison (gs/new-generic Comparison_1 [system.Object]
-                                                   {"Invoke" (fn [_ _]
-                                                               (.incrementAndGet calls)
-                                                               0)})]
+    (let [^Comparison_1 comparison (gs/delegate Comparison_1 [system.Object]
+                                                (fn [_ _]
+                                                  (.incrementAndGet calls)
+                                                  0))]
       (sort-list lst comparison)
       (when (zero? (.get calls))
         (throw (AssertionError. "Java comparison never invoked"))))))
@@ -122,10 +122,10 @@
       (.Add lst ^IJCOBridgeReflected (UInt32/Parse "3"))
       (.Add lst ^IJCOBridgeReflected (UInt32/Parse "1"))
       (.Add lst ^IJCOBridgeReflected (UInt32/Parse "2"))
-      (let [^Comparison_1 comparison (gs/new-generic Comparison_1 [system.UInt32]
-                                                     {"Invoke" (fn [x y]
-                                                                 (.incrementAndGet calls)
-                                                                 (.CompareTo ^UInt32 x ^UInt32 y))})]
+      (let [^Comparison_1 comparison (gs/delegate Comparison_1 [system.UInt32]
+                                                  (fn [x y]
+                                                    (.incrementAndGet calls)
+                                                    (.CompareTo ^UInt32 x ^UInt32 y)))]
         (sort-list lst comparison)
         (when (zero? (.get calls))
           (throw (AssertionError. "Java comparison never invoked")))
@@ -146,7 +146,7 @@
       (throw (AssertionError. "Plain Java types must not satisfy the IJCOBridgeReflected bound")))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-comparison-delegate-sorts-a-list)
     (test-native-types-in-generic-members)

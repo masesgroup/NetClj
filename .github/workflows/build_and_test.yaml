@@ -86,7 +86,7 @@ jobs:
         run: |
           mapfile -d ',' -t added_modified_files < <(printf '%s,' '${{ steps.get_changed_files.outputs.added_modified }}')
           for added_modified_file in "${added_modified_files[@]}"; do
-              if [[ $added_modified_file == ".github/workflows/build_and_test.yaml"* ]]; then
+              if [[ $added_modified_file == ".github/workflows/build_and_test.yaml"* || $added_modified_file == ".github/workflows/clojure_tests_unix.yaml"* ]]; then
                 echo "run_job=true" >> $GITHUB_OUTPUT
                 break
               fi
@@ -113,7 +113,6 @@ jobs:
       matrix_win_os: ${{ steps.set-matrix-os.outputs.matrix_win }}
       matrix_linux_os: ${{ steps.set-matrix-os.outputs.matrix_linux }}
       matrix_mac_os: ${{ steps.set-matrix-os.outputs.matrix_mac }}
-      matrix_unix_os: ${{ steps.set-unix-os.outputs.matrix_unix_os }}
       matrix_build: ${{ steps.set-build-matrix.outputs.matrix_build }}
     steps:
       - id: set-flags
@@ -163,16 +162,6 @@ jobs:
             echo "matrix_linux=['ubuntu-24.04']" >> $GITHUB_OUTPUT
             echo "matrix_mac=['macos-15']" >> $GITHUB_OUTPUT
           fi
-
-      # Linux and macOS share the same job: the OS list is the union of the enabled ones
-      - id: set-unix-os
-        run: |
-          L="${{ steps.set-matrix-os.outputs.matrix_linux }}"; L="${L#[}"; L="${L%]}"
-          M="${{ steps.set-matrix-os.outputs.matrix_mac }}"; M="${M#[}"; M="${M%]}"
-          LIST=""
-          if [[ "${{ steps.set-flags.outputs.run_linux }}" == "true" ]]; then LIST="$L"; fi
-          if [[ "${{ steps.set-flags.outputs.run_macos }}" == "true" ]]; then LIST="${LIST:+$LIST, }$M"; fi
-          echo "matrix_unix_os=[$LIST]" >> $GITHUB_OUTPUT
 
       # one build job per framework: net462 needs Windows, the others are built on Linux
       - id: set-build-matrix
@@ -482,87 +471,32 @@ jobs:
           path: ./**/hs_err*
           retention-days: 1
 
-  # ======================== LINUX / MACOS TEST ========================
-  build_and_test_unix:
-    if: needs.prepare_matrix_data.outputs.run_linux == 'true' || needs.prepare_matrix_data.outputs.run_macos == 'true'
+  # ======================== LINUX / MACOS TESTS (reusable workflow) ========================
+  test_linux:
+    if: needs.prepare_matrix_data.outputs.run_linux == 'true'
     needs: [ prepare_matrix_data, build_clojure ]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.prepare_matrix_data.outputs.matrix_unix_os) }}
-        framework: [ 'net10.0', 'net11.0' ]
-        jdk_vendor: ${{ fromJSON(needs.prepare_matrix_data.outputs.matrix_jdk_vendor) }}
-        jdk_version: ${{ fromJSON(needs.prepare_matrix_data.outputs.matrix_jdk_version) }}
-        exclude:
-          - jdk_vendor: microsoft
-            jdk_version: 8
-          - jdk_vendor: oracle
-            jdk_version: 8
-          - jdk_vendor: oracle
-            jdk_version: 11
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: '1'
+    uses: ./.github/workflows/clojure_tests_unix.yaml
+    secrets: inherit
+    with:
+      os_matrix: ${{ needs.prepare_matrix_data.outputs.matrix_linux_os }}
+      jdk_vendor_matrix: ${{ needs.prepare_matrix_data.outputs.matrix_jdk_vendor }}
+      jdk_version_matrix: ${{ needs.prepare_matrix_data.outputs.matrix_jdk_version }}
+      ForceExecution: ${{ inputs.ForceExecution == true }}
 
-      - uses: actions/setup-dotnet@v6
-        if: matrix.framework == 'net10.0'
-        with:
-          dotnet-version: '10.x'
-
-      - uses: actions/setup-dotnet@v6
-        if: matrix.framework == 'net11.0'
-        with:
-          dotnet-version: '11.x'
-
-      - name: Set up JDK distribution
-        uses: actions/setup-java@v6
-        with:
-          distribution: ${{ matrix.jdk_vendor }}
-          java-version: ${{ matrix.jdk_version }}
-
-      - name: Prepare JCOBridge CoreCLRVersion
-        run: |
-          if [[ "${{ matrix.framework }}" == "net10.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=10" >> $GITHUB_ENV; fi
-          if [[ "${{ matrix.framework }}" == "net11.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=11" >> $GITHUB_ENV; fi
-
-      - name: Restore Clojure bundle from cache (${{ matrix.framework }})
-        uses: actions/cache/restore@v6
-        with:
-          fail-on-cache-miss: true
-          enableCrossOsArchive: true
-          path: |
-            ./src/jvm/target/clj-bundle/
-            ./src/jvm/target/test-classes/
-          key: NetClj_${{ github.run_number }}_${{ github.run_attempt }}_${{ matrix.framework }}_${{ github.sha }}
-
-      - name: Run Clojure Tests (Linux/macOS)
-        working-directory: src/jvm
-        continue-on-error: ${{ inputs.ForceExecution == true }}
-        run: |
-          TESTS_DIR="$(cd ../../tests/jvm && pwd)"
-          if [ -z "$(find "$TESTS_DIR" -name '*.clj' | head -1)" ]; then echo "No tests found"; exit 0; fi
-
-          # the runtime embedded in the JCOReflector jar is extracted into ./runtime (JCOBridge.jar and the native libraries)
-          JCOREFLECTOR_JAR="$(ls "$PWD"/target/clj-bundle/lib/jcoreflector_*.jar | head -1)"
-          RT_DIR="$(java -cp "$JCOREFLECTOR_JAR" org.mases.jcobridge.netreflection.JCOReflector -preparedefaultrt)"
-          if [ -z "$RT_DIR" ]; then echo "Failed JCOReflector -preparedefaultrt"; exit 1; fi
-          CP="$PWD/target/clj-bundle/lib/*:$TESTS_DIR:$RT_DIR/JCOBridge.jar:$PWD/target/test-classes"
-
-          # tests are the classes listed in .github/workflows/jvm_tests.list (see run_jvm_tests.py)
-          TESTS_LANG=clojure TESTS_RUNNER="java -cp \"$CP\"" FORCE_EXECUTION=${{ inputs.ForceExecution }} python3 ../../.github/workflows/run_jvm_tests.py
-
-      - uses: actions/upload-artifact@v7
-        with:
-          if-no-files-found: ignore
-          name: Errors_${{ matrix.os }}_${{ matrix.framework }}_${{ matrix.jdk_vendor }}_${{ matrix.jdk_version }}
-          path: ./**/hs_err*
-          retention-days: 1
+  test_macos:
+    if: needs.prepare_matrix_data.outputs.run_macos == 'true'
+    needs: [ prepare_matrix_data, build_clojure ]
+    uses: ./.github/workflows/clojure_tests_unix.yaml
+    secrets: inherit
+    with:
+      os_matrix: ${{ needs.prepare_matrix_data.outputs.matrix_mac_os }}
+      jdk_vendor_matrix: ${{ needs.prepare_matrix_data.outputs.matrix_jdk_vendor }}
+      jdk_version_matrix: ${{ needs.prepare_matrix_data.outputs.matrix_jdk_version }}
+      ForceExecution: ${{ inputs.ForceExecution == true }}
 
   # ======================== CLEAN THE CACHES OF THIS RUN ========================
   final_cleanup:
-    needs: [ build_clojure, build_and_test_windows, build_and_test_unix ]
+    needs: [ build_clojure, build_and_test_windows, test_linux, test_macos ]
     if: ${{ always() && needs.build_clojure.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:

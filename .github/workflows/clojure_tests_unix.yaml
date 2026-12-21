@@ -1,0 +1,104 @@
+name: Clojure tests (Linux/macOS)
+
+# Reusable workflow called twice by build_and_test.yaml (Linux and macOS): every call has its own matrix,
+# so each one stays under the 256 jobs limit, while the steps are written only here.
+on:
+  workflow_call:
+    inputs:
+      os_matrix:
+        description: 'JSON array of runners (e.g. ["ubuntu-24.04"])'
+        required: true
+        type: string
+      jdk_vendor_matrix:
+        description: 'JSON array of JDK vendors'
+        required: true
+        type: string
+      jdk_version_matrix:
+        description: 'JSON array of JDK versions'
+        required: true
+        type: string
+      ForceExecution:
+        description: 'Force execution of workflow'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  JCOBRIDGE_SCOPEDON: NetClj|1.0.0
+  JCOBRIDGE_LicensePath: ${{ secrets.JCOBRIDGE_ENCODED_2_6_10 }}
+
+jobs:
+  clojure_tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os_matrix) }}
+        framework: [ 'net10.0', 'net11.0' ]
+        jdk_vendor: ${{ fromJSON(inputs.jdk_vendor_matrix) }}
+        jdk_version: ${{ fromJSON(inputs.jdk_version_matrix) }}
+        exclude:
+          - jdk_vendor: microsoft
+            jdk_version: 8
+          - jdk_vendor: oracle
+            jdk_version: 8
+          - jdk_vendor: oracle
+            jdk_version: 11
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: '1'
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.framework == 'net10.0'
+        with:
+          dotnet-version: '10.x'
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.framework == 'net11.0'
+        with:
+          dotnet-version: '11.x'
+
+      - name: Set up JDK distribution
+        uses: actions/setup-java@v6
+        with:
+          distribution: ${{ matrix.jdk_vendor }}
+          java-version: ${{ matrix.jdk_version }}
+
+      - name: Prepare JCOBridge CoreCLRVersion
+        run: |
+          if [[ "${{ matrix.framework }}" == "net10.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=10" >> $GITHUB_ENV; fi
+          if [[ "${{ matrix.framework }}" == "net11.0" ]]; then echo "JCOBRIDGE_CoreCLRVersion=11" >> $GITHUB_ENV; fi
+
+      - name: Restore Clojure bundle from cache (${{ matrix.framework }})
+        uses: actions/cache/restore@v6
+        with:
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+          path: |
+            ./src/jvm/target/clj-bundle/
+            ./src/jvm/target/test-classes/
+          key: NetClj_${{ github.run_number }}_${{ github.run_attempt }}_${{ matrix.framework }}_${{ github.sha }}
+
+      - name: Run Clojure Tests (Linux/macOS)
+        working-directory: src/jvm
+        continue-on-error: ${{ inputs.ForceExecution == true }}
+        run: |
+          TESTS_DIR="$(cd ../../tests/jvm && pwd)"
+          if [ -z "$(find "$TESTS_DIR" -name '*.clj' | head -1)" ]; then echo "No tests found"; exit 0; fi
+
+          # the runtime embedded in the JCOReflector jar is extracted into ./runtime (JCOBridge.jar and the native libraries)
+          JCOREFLECTOR_JAR="$(ls "$PWD"/target/clj-bundle/lib/jcoreflector_*.jar | head -1)"
+          RT_DIR="$(java -cp "$JCOREFLECTOR_JAR" org.mases.jcobridge.netreflection.JCOReflector -preparedefaultrt)"
+          if [ -z "$RT_DIR" ]; then echo "Failed JCOReflector -preparedefaultrt"; exit 1; fi
+          CP="$PWD/target/clj-bundle/lib/*:$TESTS_DIR:$RT_DIR/JCOBridge.jar:$PWD/target/test-classes"
+
+          # tests are the classes listed in .github/workflows/jvm_tests.list (see run_jvm_tests.py)
+          TESTS_LANG=clojure TESTS_RUNNER="java -cp \"$CP\"" FORCE_EXECUTION=${{ inputs.ForceExecution }} python3 ../../.github/workflows/run_jvm_tests.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          if-no-files-found: ignore
+          name: Errors_${{ matrix.os }}_${{ matrix.framework }}_${{ matrix.jdk_vendor }}_${{ matrix.jdk_version }}
+          path: ./**/hs_err*
+          retention-days: 1

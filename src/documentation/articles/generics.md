@@ -56,30 +56,56 @@ They create a `List<T>`, a `HashSet<T>` and a `Dictionary<TKey, TValue>`, option
 
 - The type arguments are reflected classes, like in `new-generic`: for example `system.Object` or `system.UInt32`.
 - `elems` is any sequence of instances of reflected classes. `entries` is a map or a sequence of `[key value]` pairs, with keys and values that are instances of reflected classes. An element of another kind, such as a Clojure number, is rejected with an `IllegalArgumentException`.
-- The elements are added with the generic `Add(T)` or `Add(K, V)`: the helper looks for the method declared with type variables once for each class, and never uses the explicit-interface overload that Clojure would bind (see [Overload resolution](#limits-of-the-helper)).
+- The elements are added with [`invoke`](#the-invoke-and-invoke-static-functions), which selects the generic `Add(T)` or `Add(K, V)` and never the explicit-interface overload that Clojure would bind.
 - The result is an instance of `List_1`, `HashSet_1` or `Dictionary_2`: hint it as such to call its methods.
 - The classes are looked up by name when the function is called: the artifact of the runtime must be in the classpath, otherwise an `IllegalArgumentException` says which class is missing.
+
+## The `invoke` and `invoke-static` functions
+
+```clojure
+(gs/invoke obj method-name & args)
+(gs/invoke-static cls method-name & args)
+```
+
+Clojure sees only the erased signatures of the generated generic classes, so a call written with the plain interop can be bound to an overload that `javac` would not select. `invoke` calls an instance method with the overload that `javac` would select, and `invoke-static` does the same for a static method of the class `cls`:
+
+```clojure
+(gs/invoke lst "Add" (system.Object.))   ; no type hint on the argument
+(gs/invoke lst "Sort" comparison)        ; no reflection by hand
+(gs/invoke lst "Insert" 0 x)             ; a Clojure number for an int parameter
+(gs/invoke-static UInt32 "Parse" "7")
+```
+
+The method is selected in three steps:
+
+1. Among the public methods with that name, the ones with the same number of parameters and with classes compatible with the arguments. `nil` matches any reference type, and a Clojure number is accepted, and converted, for the primitive parameters.
+2. The methods declared with the type variables of the class, such as `Add(T)` or `Add(K, V)`, win over the others. The explicit-interface overloads, which Clojure finds more specific because of the erasure and which throw `UnsupportedOperationException`, are never chosen.
+3. Among the remaining ones, the most specific.
+
+The other rules:
+
+- An `IllegalArgumentException` that lists the candidates is thrown if no method is applicable, or if several are and none is more specific.
+- The selected method is cached for each class, method name and classes of the arguments, so the same call shape does not search it again.
+- The value returned is the one of the method, `nil` for `void`. The exceptions of the .NET side are rethrown as they are.
 
 ## Examples
 
 ```clojure
 (ns example
   (:require [netclj.GenericSupport :as gs])
-  (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected]
-           [system Comparison_1]
+  (:import [system Comparison_1]
            [system.collections.generic Dictionary_2 List_1]))
 
 ;; a List<System.Object>
-(let [^List_1 lst (gs/new-generic List_1 [system.Object])
-      a (system.Object.)]
-  ;; see "Overload resolution" below for the type hint
-  (.Add lst ^IJCOBridgeReflected a)
-  (.getCount lst))                              ; => 1
+(let [lst (gs/new-generic List_1 [system.Object])]
+  ;; invoke selects the right Add: see "The invoke and invoke-static functions"
+  (gs/invoke lst "Add" (system.Object.))
+  (.getCount ^List_1 lst))                      ; => 1
 
 ;; a Dictionary<System.Object, System.Object>: one type argument for each type parameter
-(let [^Dictionary_2 dict (gs/new-generic Dictionary_2 [system.Object system.Object])]
-  (.Add dict ^IJCOBridgeReflected (system.Object.) ^IJCOBridgeReflected (system.Object.))
-  (.getCount dict))                             ; => 1
+(let [dict (gs/new-generic Dictionary_2 [system.Object system.Object])]
+  (gs/invoke dict "Add" (system.Object.) (system.Object.))
+  (.getCount ^Dictionary_2 dict))               ; => 1
 
 ;; the same collections with the constructors: the initial elements are added with the right Add
 (let [^List_1 lst (gs/new-list system.Object [(system.Object.)])
@@ -92,14 +118,10 @@ They create a `List<T>`, a `HashSet<T>` and a `Dictionary<TKey, TValue>`, option
   (gs/delegate Comparison_1 [system.Object] (fn [x y] 0)))
 ```
 
-A generic delegate is created with `delegate`, which is a shortcut of `new-generic` with the `Invoke` method as the only entry of `impls`. The delegate can be passed to the .NET methods that take it, for example `List<T>.Sort`: this call is the one that needs the selection by reflection described in [Overload resolution](#limits-of-the-helper), because Clojure would bind it to `Sort(IComparer_1)`:
+A generic delegate is created with `delegate`, which is a shortcut of `new-generic` with the `Invoke` method as the only entry of `impls`. The delegate can be passed to the .NET methods that take it, for example `List<T>.Sort`, through `invoke`, which selects `Sort(Comparison_1)` where Clojure would bind the plain call to `Sort(IComparer_1)`:
 
 ```clojure
-(let [sort-method (.getMethod List_1 "Sort" (into-array Class [Comparison_1]))]
-  (try
-    (.invoke sort-method lst (object-array [comparison]))
-    (catch java.lang.reflect.InvocationTargetException e
-      (throw (.getCause e)))))
+(gs/invoke lst "Sort" comparison)
 ```
 
 The tests in `tests/jvm/generics` are complete, runnable examples of these idioms.
@@ -132,6 +154,7 @@ The members of a class mirror the framework the artifact was generated from: a m
 - **No-argument constructor only.** `new-generic` calls the constructor without arguments of the generated class: the constructors with arguments, such as the one of `Dictionary<TKey,TValue>` that takes a capacity, are not reachable through it.
 - **Plain type arguments only.** The generated `Signature` lists every type argument as a simple class, so a parameterized type argument (`List<List<Foo>>`) cannot be expressed. JCOReflector agrees: it throws an `IllegalArgumentException` ("unsupported generic argument") for anything that is not a plain class.
 - **Overrides are selected by name.** If several overridable methods have the same name, the helper picks the first non-bridge one it finds in the hierarchy: one entry of `impls` cannot target a specific overload.
-- **Overload resolution.** Clojure sees only the erased signatures, so a call that `javac` resolves through the generic parameter (`Add(T)`) can be bound by Clojure to a more specific overload, for example an explicit-interface `Add(...)`, which throws `UnsupportedOperationException`. Hinting the arguments as `IJCOBridgeReflected`, as in the examples, forces the intended overload; the [collection constructors](#the-collection-constructors) already do it for the initial elements. When no hint is enough (`List_1.Sort` with a `Comparison_1`), select the method by reflection.
+- **Overload resolution with the plain interop.** A call written with the plain interop, such as `(.Add lst x)`, can be bound by Clojure to a more specific overload than the one `javac` selects through the generic parameter (`Add(T)`): an explicit-interface `Add(...)`, which throws `UnsupportedOperationException`. Use [`invoke`](#the-invoke-and-invoke-static-functions), or hint the argument as `IJCOBridgeReflected` on a local (a hint on the constructor call itself, as in `^IJCOBridgeReflected (system.Object.)`, is ignored by the compiler).
+- **`invoke` and equally specific overloads.** The method is selected by the classes of the arguments at runtime. If several overloads are applicable and none is more specific, for example `nil` for `Sort(Comparison_1)` or `Sort(IComparer_1)`, the call is an error that lists them: pass an instance of the intended class.
 - **Instances only.** The helper does not make reachable the static members or the method-level type parameters that JCOReflector does not reflect.
 - **It may change.** The helper is new and the generics support of JCOReflector is experimental.

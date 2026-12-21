@@ -37,6 +37,7 @@ generics.GenericCollectionAddAndGet -preparedefaultrtandrun
 generics.GenericComparisonDelegateSortsAList -preparedefaultrtandrun
 generics.GenericDelegateHelper -preparedefaultrtandrun
 generics.GenericCollections -preparedefaultrtandrun
+generics.GenericInvoke -preparedefaultrtandrun
 generics.GenericDictionaryWithTwoTypeArguments -preparedefaultrtandrun
 generics.GenericExceptionExposesBoundType -preparedefaultrtandrun
 generics.MissingAnonymousSubclassFails -preparedefaultrtandrun
@@ -49,6 +50,7 @@ mscorlib.HelloLock -preparedefaultrtandrun
 mscorlib.HelloNET -preparedefaultrtandrun
 mscorlib.HelloNETEvent -preparedefaultrtandrun
 mscorlib.HelloIterator -preparedefaultrtandrun
+mscorlib.HelloFormatException -preparedefaultrtandrun
 
 # --- nettest: Java on Linux/macOS needs '-server 127.0.0.1' ------------------
 [java,windows]  nettest.HelloNETSocket -preparedefaultrtandrun

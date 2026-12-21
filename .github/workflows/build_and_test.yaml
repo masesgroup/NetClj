@@ -352,6 +352,14 @@ jobs:
             ./src/jvm/target/test-classes/
           key: NetClj_${{ github.run_number }}_${{ github.run_attempt }}_${{ matrix.framework }}_${{ github.sha }}
 
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          if-no-files-found: ignore
+          name: Errors_build_${{ matrix.os }}_${{ matrix.framework }}
+          path: ./**/hs_err*
+          retention-days: 1
+
   # ======================== WINDOWS BUILD & TEST ========================
   build_and_test_windows:
     if: needs.prepare_matrix_data.outputs.run_windows == 'true'
@@ -465,6 +473,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
         with:
           if-no-files-found: ignore
           name: Errors_${{ matrix.os }}_${{ matrix.framework }}_${{ matrix.jdk_vendor }}_${{ matrix.jdk_version }}

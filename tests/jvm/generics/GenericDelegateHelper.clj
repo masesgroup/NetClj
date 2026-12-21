@@ -29,10 +29,14 @@
            [system Action_1 Comparison_1 Console Environment Predicate_1]
            [system.collections.generic List_1]))
 
+;; The element is bound to a local and the hint is put on the local: a hint on the constructor
+;; call itself is ignored by the compiler (it already knows the class of a `new` expression), and
+;; Clojure would pick the explicit-interface Add(...) that throws UnsupportedOperationException.
 (defn- new-list-of-objects ^List_1 [n]
   (let [^List_1 lst (gs/new-generic List_1 [system.Object])]
     (dotimes [_ n]
-      (.Add lst ^IJCOBridgeReflected (system.Object.)))
+      (let [o (system.Object.)]
+        (.Add lst ^IJCOBridgeReflected o)))
     lst))
 
 (defn- assert-illegal-argument [what thunk]

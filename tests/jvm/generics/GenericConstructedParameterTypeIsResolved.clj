@@ -23,7 +23,7 @@
 (ns generics.GenericConstructedParameterTypeIsResolved
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Action_1 Console Environment]
@@ -59,7 +59,7 @@
       (throw (AssertionError. (str "Java action must be invoked once per element, got " @calls))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-constructed-parameter-type-is-resolved)
     (Console/WriteLine "Exiting with success")

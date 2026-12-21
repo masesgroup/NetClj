@@ -24,7 +24,7 @@
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
             [generics.TestSupport :as ts]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Console Environment]
            [system.collections.concurrent ConcurrentDictionary_2]
@@ -56,7 +56,7 @@
       (when-not (= 1 (.getCount values)) (throw (AssertionError. "Expected 1 value"))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-constructed-property-type-is-resolved)
     (Console/WriteLine "Exiting with success")

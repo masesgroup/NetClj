@@ -22,7 +22,7 @@
 
 (ns generics.GenericConstructedParameterTypeInConstructor
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Console Environment]
@@ -47,7 +47,7 @@
   (.getConstructor List_1 (into-array Class [Integer/TYPE])))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-constructed-parameter-type-in-constructor)
     (Console/WriteLine "Exiting with success")

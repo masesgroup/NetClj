@@ -22,7 +22,7 @@
 
 (ns generics.GenericExceptionExposesBoundType
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected JCOReflector]
            [system Console Environment]))
 
@@ -47,7 +47,7 @@
           (throw (AssertionError. "getDetail() must return IJCOBridgeReflected")))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-exception-exposes-bound-type)
     (Console/WriteLine "Exiting with success")

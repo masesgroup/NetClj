@@ -24,7 +24,7 @@
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
             [generics.TestSupport :as ts]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Console Environment]
            [system.collections.generic IEnumerable_1 IList_1]
@@ -50,7 +50,7 @@
       (throw (AssertionError. "Expected a non-null collection of defined types")))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-closed-type-arguments-are-resolved)
     (Console/WriteLine "Exiting with success")

@@ -22,7 +22,7 @@
 
 (ns generics.GenericRefStructTypesAreNotExported
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected JCOReflector NetObject]
            [system Console Environment]))
@@ -39,7 +39,7 @@
           (throw (AssertionError. (str name " is a ref struct and must not be exported"))))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-ref-struct-types-are-not-exported)
     (Console/WriteLine "Exiting with success")

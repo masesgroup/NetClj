@@ -24,7 +24,7 @@
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
             [generics.TestSupport :as ts]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Console Environment]
            [system.collections.generic List_1]
@@ -54,7 +54,7 @@
         (throw (AssertionError. "Expected 1 element in the range"))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-constructed-return-type-is-resolved)
     (Console/WriteLine "Exiting with success")

@@ -22,7 +22,7 @@
 
 (ns generics.GenericInheritedInterfaceMethodsAreConsistent
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected JCOReflector NetObject]
            [system Console Environment]))
@@ -55,7 +55,7 @@
         (assert-offer-message-is-parameterized implementation)))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-inherited-interface-methods-are-consistent)
     (Console/WriteLine "Exiting with success")

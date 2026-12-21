@@ -22,14 +22,14 @@
 
 (ns mscorlib.HelloNET
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection NetObject]
            [system Console Environment]
            [system.io File FileNotFoundException]
            [system.text Encoding]))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (let [filename "test.txt"]
       (when-not (File/Exists filename)

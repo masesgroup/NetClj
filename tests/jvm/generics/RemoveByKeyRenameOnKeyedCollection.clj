@@ -22,7 +22,7 @@
 
 (ns generics.RemoveByKeyRenameOnKeyedCollection
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected JCOReflector]
            [system Console Environment]))
 
@@ -44,7 +44,7 @@
       (throw (AssertionError. "KeyedCollection_2 still redeclares Contains(T)")))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-remove-by-key-rename-on-keyed-collection)
     (Console/WriteLine "Exiting with success")

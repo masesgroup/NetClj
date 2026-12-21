@@ -22,7 +22,7 @@
 
 (ns mscorlib.HelloFormatException
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [system Console Environment FormatException Int32]))
 
 ;; The runtime raises a .NET exception (a first-chance one for the CLR) and JCOReflector has to report it on
@@ -51,7 +51,7 @@
   (parse-must-throw-format-exception "12x"))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-format-exception-is-caught)
     (Console/WriteLine "Exiting with success")

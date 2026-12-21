@@ -23,7 +23,7 @@
 (ns generics.GenericCastToGenericTypes
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected NetObject]
            [system Console Environment]
@@ -60,7 +60,7 @@
       (throw (AssertionError. (str "The message must name the target type, got: " message))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-cast-to-generic-types)
     (Console/WriteLine "Exiting with success")

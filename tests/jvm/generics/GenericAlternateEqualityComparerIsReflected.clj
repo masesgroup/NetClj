@@ -22,7 +22,7 @@
 
 (ns generics.GenericAlternateEqualityComparerIsReflected
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [java.lang.reflect ParameterizedType TypeVariable]
            [org.mases.jcobridge.netreflection IJCOBridgeReflected JCOReflector NetObject]
            [system Console Environment]))
@@ -51,7 +51,7 @@
         (.getMethod c "GetHashCode" (into-array Class [IJCOBridgeReflected]))))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-alternate-equality-comparer-is-reflected)
     (Console/WriteLine "Exiting with success")

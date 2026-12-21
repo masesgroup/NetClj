@@ -21,14 +21,14 @@
 ;;  SOFTWARE.
 
 (ns mscorlib.HelloIterator
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import (system Console Environment))
   (:gen-class
    :name mscorlib.HelloIterator
    :main true))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     ;; Get an iterable array and populate a sorted array
     (let [ld (Environment/GetLogicalDrives)]

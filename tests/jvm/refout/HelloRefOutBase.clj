@@ -22,7 +22,7 @@
 
 (ns refout.HelloRefOutBase
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [java.util.concurrent.atomic AtomicBoolean AtomicInteger AtomicLong AtomicReference]
            [org.mases.jcobridge.netreflection JCORefOut]))
 
@@ -75,7 +75,7 @@
     (check "Int64" (.get val-long) (system.Int64/Parse test-val))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     ;; the vector forces every test to run, so all the messages are printed
     (let [results [(test-boolean) (test-byte) (test-double)

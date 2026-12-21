@@ -22,12 +22,12 @@
 
 (ns refout.HelloRefOut
   (:gen-class)
-  (:require [netclj.NetClj :as cljnet])
+  (:require [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection JCORefOut]
            [system Console Environment UInt32]))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (let [^UInt32 i (UInt32/Parse "0")]
       (dotimes [value 1000]

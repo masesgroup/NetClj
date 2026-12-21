@@ -23,7 +23,7 @@
 (ns generics.GenericDictionaryWithTwoTypeArguments
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected]
            [system Console Environment]
            [system.collections.generic Dictionary_2]))
@@ -42,7 +42,7 @@
       (throw (AssertionError. "Expected 1 entry after Add")))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (test-generic-dictionary-with-two-type-arguments)
     (Console/WriteLine "Exiting with success")

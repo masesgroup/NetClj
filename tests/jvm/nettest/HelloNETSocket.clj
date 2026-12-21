@@ -24,7 +24,7 @@
   (:gen-class)
   (:require [nettest.HelloNETSocketClient :as client]
             [nettest.HelloNETSocketServer :as server]
-            [netclj.NetClj :as cljnet])
+            [netclj.NetClj :as netclj])
   (:import [system Console Environment]
            [system.threading ThreadStart]))
 
@@ -46,7 +46,7 @@
     (Invoke [] (f))))
 
 (defn -main [& args]
-  (cljnet/init args)
+  (netclj/init args)
   (try
     (let [{:keys [async? address]} (parse-args args)
           thread-server (system.threading.Thread.

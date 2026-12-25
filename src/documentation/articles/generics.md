@@ -31,6 +31,28 @@ NetClj fills that gap with the namespace `netclj.GenericSupport`, which generate
 
 The return value is an instance of a public subclass of `super`, with a no-argument constructor and the `Signature` attribute `Super<TypeArg1, ...>`.
 
+## The `new-generic-with` function
+
+```clojure
+(gs/new-generic-with super type-args ctor-types ctor-args)
+```
+
+`new-generic` calls the no-argument constructor of `super`. `new-generic-with` is for the constructors that take arguments, such as the one of a collection that is created from another one, or the one of a dictionary that takes a comparer.
+
+- `ctor-types` are the classes of the parameters of the constructor, as its erased signature declares them: the interfaces and the classes, not the type variables. For `List<T>(IEnumerable<T>)` it is `IEnumerable_1`.
+- `ctor-args` are the values for those parameters.
+- Only reference types are supported. An `IllegalArgumentException` is thrown for a primitive type, for a constructor that does not exist, or if the number of the arguments is not the one of the types.
+- The generated class is cached for each class, type arguments and constructor types: a constructor with arguments does not reuse the class of the one without.
+
+```clojure
+(let [source (gs/new-list system.Object [(system.Object.) (system.Object.)])
+      enumerable (gs/invoke-static IEnumerable_1 "ToIEnumerable_1" source)
+      ^List_1 copy (gs/new-generic-with List_1 [system.Object] [IEnumerable_1] [enumerable])]
+  (.getCount copy))                              ; => 2
+```
+
+The collections do not implement `IEnumerable_1` directly: the static `ToIEnumerable_1` of the interface returns the interface of the same .NET object. The other interfaces follow the same convention (`IList_1.ToIList_1`, ...).
+
 ## The `delegate` function
 
 ```clojure
@@ -43,6 +65,40 @@ A generic delegate (`Comparison_1`, `Action_1`, `Predicate_1`, `Func_N`, ...) ha
 - `f` is the Clojure function that implements `Invoke`. It receives the boxed arguments and its result is converted to the return type of `Invoke`: `void` discards it, `boolean` and `char` are unboxed, the other primitives go through `java.lang.Number`, and reference types are cast.
 - The generated class is the one of `new-generic`, so delegates of the same class and type arguments share it.
 - An `IllegalArgumentException` is thrown if `f` is not a function, or if `super` has no overridable `Invoke` method.
+
+## The interfaces implemented from Clojure
+
+```clojure
+(gs/comparer type-arg f)
+(gs/equality-comparer type-arg equals-fn hash-fn)
+(gs/disposable f)
+```
+
+For some .NET interfaces JCOReflector generates a `<Interface>Listener` class (`IComparer_1Listener`, `IEqualityComparer_1Listener`, `IDisposableListener`): an abstract class that implements the interface and forwards to Java the calls that come from .NET. The three functions create the instance of the listener from Clojure functions, with the generated class that `new-generic` builds.
+
+- **`comparer`** creates an `IComparer<T>`: `f` receives the two values and returns a number, negative, zero or positive.
+- **`equality-comparer`** creates an `IEqualityComparer<T>`: `equals-fn` receives two values and returns a boolean, `hash-fn` receives one value and returns an int. The result is passed to the constructors that take it, with [`new-generic-with`](#the-new-generic-with-function).
+- **`disposable`** creates an `IDisposable` whose `Dispose` calls `f`, with no arguments. The interface for .NET is the `getJCOInstance` of the result.
+- `type-arg` is the reflected class of `T`, and the values that the functions receive are instances of that class: for example `system.Int32` with `getValue`, or `NetString`.
+- The listeners are `AutoCloseable`: `with-open` closes them at the end of the use. Do not close one while .NET still uses it, as the comparer of a dictionary.
+- Only the interfaces that have a listener can be implemented: today `IComparer<T>`, `IEqualityComparer<T>` and `IDisposable`.
+- An `IllegalArgumentException` is thrown if an implementation is not a function, or if the class of the listener is not in the classpath.
+
+```clojure
+;; a list sorted in descending order through Sort(IComparer_1)
+(with-open [descending (gs/comparer system.Int32
+                                    (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))]
+  (gs/invoke lst "Sort" descending))
+
+;; a dictionary whose keys are compared ignoring the case
+(let [ignore-case (gs/equality-comparer
+                   NetString
+                   (fn [x y] (.equalsIgnoreCase (.getValue ^NetString x) (.getValue ^NetString y)))
+                   (fn [v] (.hashCode (.toLowerCase (.getValue ^NetString v) java.util.Locale/ROOT))))
+      dict (gs/new-generic-with Dictionary_2 [NetString Int32] [IEqualityComparer_1] [ignore-case])]
+  (gs/invoke dict "Add" (NetString/valueOf "abc") (Int32/valueOf 1))
+  (gs/invoke dict "ContainsKey" (NetString/valueOf "ABC")))   ; => true
+```
 
 ## The collection constructors
 
@@ -151,7 +207,7 @@ The members of a class mirror the framework the artifact was generated from: a m
 
 ## Limits of the helper
 
-- **No-argument constructor only.** `new-generic` calls the constructor without arguments of the generated class: the constructors with arguments, such as the one of `Dictionary<TKey,TValue>` that takes a capacity, are not reachable through it.
+- **Constructors with arguments take reference types.** `new-generic` calls the constructor without arguments; [`new-generic-with`](#the-new-generic-with-function) reaches the ones with arguments, but only if their parameters are reference types: a primitive parameter, such as the capacity of `Dictionary<TKey,TValue>`, is not supported.
 - **Plain type arguments only.** The generated `Signature` lists every type argument as a simple class, so a parameterized type argument (`List<List<Foo>>`) cannot be expressed. JCOReflector agrees: it throws an `IllegalArgumentException` ("unsupported generic argument") for anything that is not a plain class.
 - **Overrides are selected by name.** If several overridable methods have the same name, the helper picks the first non-bridge one it finds in the hierarchy: one entry of `impls` cannot target a specific overload.
 - **Overload resolution with the plain interop.** A call written with the plain interop, such as `(.Add lst x)`, can be bound by Clojure to a more specific overload than the one `javac` selects through the generic parameter (`Add(T)`): an explicit-interface `Add(...)`, which throws `UnsupportedOperationException`. Use [`invoke`](#the-invoke-and-invoke-static-functions), or hint the argument as `IJCOBridgeReflected` on a local (a hint on the constructor call itself, as in `^IJCOBridgeReflected (system.Object.)`, is ignored by the compiler).

@@ -27,7 +27,8 @@
   an anonymous generic subclass: a public no-arg subclass whose Signature is
   Super<TypeArg1, ...>. Methods named in `impls` are overridden and forwarded to Clojure fns.
 
-  Entry points: `new-generic`, `delegate` for the generic delegates, `new-list`, `new-dictionary`
+  Entry points: `new-generic` and `new-generic-with` (for the constructors that take arguments), `comparer`,
+  `equality-comparer` and `disposable` for the interfaces implemented from Clojure, `delegate` for the generic delegates, `new-list`, `new-dictionary`
   and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
   of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
@@ -44,8 +45,9 @@
   (.replace (.getName c) \. \/))
 
 (defn- class-signature ^String [^Class super type-args]
-  (str "L" (internal-name super)
-       "<" (apply str (map #(str "L" (internal-name %) ";") type-args)) ">;"))
+  (when (seq type-args)
+    (str "L" (internal-name super)
+         "<" (apply str (map #(str "L" (internal-name %) ";") type-args)) ">;")))
 
 (defn- find-method
   "The overridable method called method-name in the superclass hierarchy."
@@ -128,15 +130,19 @@
     (.visitMaxs mv 0 0)
     (.visitEnd mv)))
 
-(defn- generate-class [^Class super type-args ^String cname method-names]
+(defn- generate-class [^Class super type-args ^String cname method-names ctor-types]
   (let [cw (ClassWriter. ClassWriter/COMPUTE_MAXS)]
     (.visit cw Opcodes/V1_8 (+ Opcodes/ACC_PUBLIC Opcodes/ACC_SUPER) cname
             (class-signature super type-args) (internal-name super) nil)
     (.visitEnd (.visitField cw Opcodes/ACC_PUBLIC "impl" "Lclojure/lang/IFn;" nil nil))
-    (let [mv (.visitMethod cw Opcodes/ACC_PUBLIC "<init>" "()V" nil nil)]
+    (let [descriptor (Type/getMethodDescriptor Type/VOID_TYPE (into-array Type (map #(Type/getType ^Class %) ctor-types)))
+          mv (.visitMethod cw Opcodes/ACC_PUBLIC "<init>" descriptor nil nil)]
       (.visitCode mv)
       (.visitVarInsn mv Opcodes/ALOAD 0)
-      (.visitMethodInsn mv Opcodes/INVOKESPECIAL (internal-name super) "<init>" "()V" false)
+      ;; only reference types: each takes one slot
+      (dotimes [i (count ctor-types)]
+        (.visitVarInsn mv Opcodes/ALOAD (inc i)))
+      (.visitMethodInsn mv Opcodes/INVOKESPECIAL (internal-name super) "<init>" descriptor false)
       (.visitInsn mv Opcodes/RETURN)
       (.visitMaxs mv 0 0)
       (.visitEnd mv))
@@ -173,13 +179,13 @@
         i (.lastIndexOf n ".")]
     (if (neg? i) "" (subs n 0 i))))
 
-(defn- generic-class ^Class [^Class super type-args method-names]
-  (let [k [super (vec type-args) (vec (sort method-names))]]
+(defn- generic-class ^Class [^Class super type-args method-names ctor-types]
+  (let [k [super (vec type-args) (vec (sort method-names)) (vec ctor-types)]]
     (or (get @cache k)
         (let [pkg   (package-name super)
               cname (str (when-not (empty? pkg) (str (.replace pkg \. \/) "/"))
                          "DynamicGenerated" (swap! counter inc))
-              bytes (generate-class super type-args cname method-names)
+              bytes (generate-class super type-args cname method-names ctor-types)
               cls   (define-in-loader super cname bytes)]
           (swap! cache assoc k cls)
           cls))))
@@ -190,11 +196,36 @@
   {\"Invoke\" (fn [x y] 0)}; the fn receives the (boxed) arguments of the method."
   ([super type-args] (new-generic super type-args {}))
   ([^Class super type-args impls]
-   (let [cls (generic-class super type-args (keys impls))
+   (let [cls (generic-class super type-args (keys impls) [])
          obj (.newInstance (.getConstructor cls (into-array Class [])) (object-array 0))]
      (.set (.getField cls "impl") obj
            (fn [method-name args] (apply (get impls method-name) args)))
      obj)))
+
+(defn new-generic-with
+  "As new-generic, for a constructor of super that takes arguments: ctor-types are the classes of its
+  parameters, as the erased signature declares them (interfaces and classes, not the type variables),
+  and ctor-args the values:
+
+    (new-generic-with List_1 [system.Object] [IEnumerable_1] [enumerable])
+
+  Only reference types are supported. IllegalArgumentException if the constructor does not exist, or
+  if the number of the arguments is not the one of the types."
+  [^Class super type-args ctor-types ctor-args]
+  (when (some #(.isPrimitive ^Class %) ctor-types)
+    (throw (IllegalArgumentException.
+            (str "The constructor parameters must be reference types: " (vec ctor-types)))))
+  (when-not (= (count ctor-types) (count ctor-args))
+    (throw (IllegalArgumentException.
+            (str "Expected " (count ctor-types) " constructor arguments, got " (count ctor-args)))))
+  (try
+    (.getDeclaredConstructor super (into-array Class ctor-types))
+    (catch NoSuchMethodException _
+      (throw (IllegalArgumentException.
+              (str "No constructor " (.getSimpleName super) (vec (map #(.getSimpleName ^Class %) ctor-types))
+                   " in " (.getName super))))))
+  (let [cls (generic-class super type-args [] ctor-types)]
+    (.newInstance (.getConstructor cls (into-array Class ctor-types)) (object-array ctor-args))))
 
 (def ^:private delegate-method "Invoke")
 
@@ -380,3 +411,44 @@
    (let [dict (new-dictionary key-class value-class)]
      (doseq [[k v] entries] (add! dict k v))
      dict)))
+
+(defn- check-fn [what f]
+  (when-not (ifn? f)
+    (throw (IllegalArgumentException.
+            (str "The implementation of " what " must be a function, got " (class f))))))
+
+(defn comparer
+  "Creates a System.Collections.Generic.IComparer<T> implemented by the Clojure fn f, where T is type-arg
+  (a reflected class, for example system.Int32). f receives the two values, as instances of the reflected
+  class, and returns a number: negative, zero or positive.
+
+    (comparer system.Int32 (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))
+
+  The result is an IComparer_1 to pass to the .NET methods that take it (Sort), and is AutoCloseable:
+  with-open closes it at the end of the use. Do not close it while .NET still uses it."
+  [type-arg f]
+  (check-fn "Compare" f)
+  (new-generic (class-by-name "system.collections.generic.IComparer_1Listener") [type-arg] {"Compare" f}))
+
+(defn equality-comparer
+  "Creates a System.Collections.Generic.IEqualityComparer<T> implemented by the Clojure fns equals-fn
+  (two values, returns a boolean) and hash-fn (one value, returns an int), where T is type-arg. The values
+  are instances of the reflected class. It is the IEqualityComparer_1 to pass to the constructors that
+  take it: see new-generic-with.
+
+    (new-generic-with Dictionary_2 [NetString Int32] [IEqualityComparer_1]
+                      [(equality-comparer NetString eq-fn hash-fn)])
+
+  It is AutoCloseable, as comparer."
+  [type-arg equals-fn hash-fn]
+  (check-fn "EqualsGeneric" equals-fn)
+  (check-fn "GetHashCode" hash-fn)
+  (new-generic (class-by-name "system.collections.generic.IEqualityComparer_1Listener") [type-arg]
+               {"EqualsGeneric" equals-fn "GetHashCode" hash-fn}))
+
+(defn disposable
+  "Creates a System.IDisposable whose Dispose calls the Clojure fn f, with no arguments. The result is
+  an IDisposableListener, AutoCloseable as comparer; the interface for .NET is its getJCOInstance."
+  [f]
+  (check-fn "Dispose" f)
+  (new-generic (class-by-name "system.IDisposableListener") [] {"Dispose" f}))

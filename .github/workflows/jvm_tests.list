@@ -18,6 +18,8 @@
 # -----------------------------------------------------------------------------
 
 # --- generics ----------------------------------------------------------------
+generics.GenericConstructorArguments -preparedefaultrtandrun
+generics.GenericComparers -preparedefaultrtandrun
 generics.GenericAlternateEqualityComparerIsReflected -preparedefaultrtandrun
 generics.GenericCastToGenericTypes -preparedefaultrtandrun
 generics.GenericConstructedEventHandlerTypeIsResolved -preparedefaultrtandrun

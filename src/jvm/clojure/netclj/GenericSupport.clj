@@ -27,7 +27,8 @@
   an anonymous generic subclass: a public no-arg subclass whose Signature is
   Super<TypeArg1, ...>. Methods named in `impls` are overridden and forwarded to Clojure fns.
 
-  Entry points: `new-generic` and `new-generic-with` (for the constructors that take arguments), `delegate` for the generic delegates, `new-list`, `new-dictionary`
+  Entry points: `new-generic` and `new-generic-with` (for the constructors that take arguments), `comparer`,
+  `equality-comparer` and `disposable` for the interfaces implemented from Clojure, `delegate` for the generic delegates, `new-list`, `new-dictionary`
   and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
   of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
@@ -44,8 +45,9 @@
   (.replace (.getName c) \. \/))
 
 (defn- class-signature ^String [^Class super type-args]
-  (str "L" (internal-name super)
-       "<" (apply str (map #(str "L" (internal-name %) ";") type-args)) ">;"))
+  (when (seq type-args)
+    (str "L" (internal-name super)
+         "<" (apply str (map #(str "L" (internal-name %) ";") type-args)) ">;")))
 
 (defn- find-method
   "The overridable method called method-name in the superclass hierarchy."
@@ -409,3 +411,44 @@
    (let [dict (new-dictionary key-class value-class)]
      (doseq [[k v] entries] (add! dict k v))
      dict)))
+
+(defn- check-fn [what f]
+  (when-not (ifn? f)
+    (throw (IllegalArgumentException.
+            (str "The implementation of " what " must be a function, got " (class f))))))
+
+(defn comparer
+  "Creates a System.Collections.Generic.IComparer<T> implemented by the Clojure fn f, where T is type-arg
+  (a reflected class, for example system.Int32). f receives the two values, as instances of the reflected
+  class, and returns a number: negative, zero or positive.
+
+    (comparer system.Int32 (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))
+
+  The result is an IComparer_1 to pass to the .NET methods that take it (Sort), and is AutoCloseable:
+  with-open closes it at the end of the use. Do not close it while .NET still uses it."
+  [type-arg f]
+  (check-fn "Compare" f)
+  (new-generic (class-by-name "system.collections.generic.IComparer_1Listener") [type-arg] {"Compare" f}))
+
+(defn equality-comparer
+  "Creates a System.Collections.Generic.IEqualityComparer<T> implemented by the Clojure fns equals-fn
+  (two values, returns a boolean) and hash-fn (one value, returns an int), where T is type-arg. The values
+  are instances of the reflected class. It is the IEqualityComparer_1 to pass to the constructors that
+  take it: see new-generic-with.
+
+    (new-generic-with Dictionary_2 [NetString Int32] [IEqualityComparer_1]
+                      [(equality-comparer NetString eq-fn hash-fn)])
+
+  It is AutoCloseable, as comparer."
+  [type-arg equals-fn hash-fn]
+  (check-fn "EqualsGeneric" equals-fn)
+  (check-fn "GetHashCode" hash-fn)
+  (new-generic (class-by-name "system.collections.generic.IEqualityComparer_1Listener") [type-arg]
+               {"EqualsGeneric" equals-fn "GetHashCode" hash-fn}))
+
+(defn disposable
+  "Creates a System.IDisposable whose Dispose calls the Clojure fn f, with no arguments. The result is
+  an IDisposableListener, AutoCloseable as comparer; the interface for .NET is its getJCOInstance."
+  [f]
+  (check-fn "Dispose" f)
+  (new-generic (class-by-name "system.IDisposableListener") [] {"Dispose" f}))

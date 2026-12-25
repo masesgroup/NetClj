@@ -31,6 +31,28 @@ NetClj fills that gap with the namespace `netclj.GenericSupport`, which generate
 
 The return value is an instance of a public subclass of `super`, with a no-argument constructor and the `Signature` attribute `Super<TypeArg1, ...>`.
 
+## The `new-generic-with` function
+
+```clojure
+(gs/new-generic-with super type-args ctor-types ctor-args)
+```
+
+`new-generic` calls the no-argument constructor of `super`. `new-generic-with` is for the constructors that take arguments, such as the one of a collection that is created from another one, or the one of a dictionary that takes a comparer.
+
+- `ctor-types` are the classes of the parameters of the constructor, as its erased signature declares them: the interfaces and the classes, not the type variables. For `List<T>(IEnumerable<T>)` it is `IEnumerable_1`.
+- `ctor-args` are the values for those parameters.
+- Only reference types are supported. An `IllegalArgumentException` is thrown for a primitive type, for a constructor that does not exist, or if the number of the arguments is not the one of the types.
+- The generated class is cached for each class, type arguments and constructor types: a constructor with arguments does not reuse the class of the one without.
+
+```clojure
+(let [source (gs/new-list system.Object [(system.Object.) (system.Object.)])
+      enumerable (gs/invoke-static IEnumerable_1 "ToIEnumerable_1" source)
+      ^List_1 copy (gs/new-generic-with List_1 [system.Object] [IEnumerable_1] [enumerable])]
+  (.getCount copy))                              ; => 2
+```
+
+The collections do not implement `IEnumerable_1` directly: the static `ToIEnumerable_1` of the interface returns the interface of the same .NET object. The other interfaces follow the same convention (`IList_1.ToIList_1`, ...).
+
 ## The `delegate` function
 
 ```clojure

@@ -27,7 +27,7 @@
   an anonymous generic subclass: a public no-arg subclass whose Signature is
   Super<TypeArg1, ...>. Methods named in `impls` are overridden and forwarded to Clojure fns.
 
-  Entry points: `new-generic`, `delegate` for the generic delegates, `new-list`, `new-dictionary`
+  Entry points: `new-generic` and `new-generic-with` (for the constructors that take arguments), `delegate` for the generic delegates, `new-list`, `new-dictionary`
   and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
   of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
@@ -128,15 +128,19 @@
     (.visitMaxs mv 0 0)
     (.visitEnd mv)))
 
-(defn- generate-class [^Class super type-args ^String cname method-names]
+(defn- generate-class [^Class super type-args ^String cname method-names ctor-types]
   (let [cw (ClassWriter. ClassWriter/COMPUTE_MAXS)]
     (.visit cw Opcodes/V1_8 (+ Opcodes/ACC_PUBLIC Opcodes/ACC_SUPER) cname
             (class-signature super type-args) (internal-name super) nil)
     (.visitEnd (.visitField cw Opcodes/ACC_PUBLIC "impl" "Lclojure/lang/IFn;" nil nil))
-    (let [mv (.visitMethod cw Opcodes/ACC_PUBLIC "<init>" "()V" nil nil)]
+    (let [descriptor (Type/getMethodDescriptor Type/VOID_TYPE (into-array Type (map #(Type/getType ^Class %) ctor-types)))
+          mv (.visitMethod cw Opcodes/ACC_PUBLIC "<init>" descriptor nil nil)]
       (.visitCode mv)
       (.visitVarInsn mv Opcodes/ALOAD 0)
-      (.visitMethodInsn mv Opcodes/INVOKESPECIAL (internal-name super) "<init>" "()V" false)
+      ;; only reference types: each takes one slot
+      (dotimes [i (count ctor-types)]
+        (.visitVarInsn mv Opcodes/ALOAD (inc i)))
+      (.visitMethodInsn mv Opcodes/INVOKESPECIAL (internal-name super) "<init>" descriptor false)
       (.visitInsn mv Opcodes/RETURN)
       (.visitMaxs mv 0 0)
       (.visitEnd mv))
@@ -173,13 +177,13 @@
         i (.lastIndexOf n ".")]
     (if (neg? i) "" (subs n 0 i))))
 
-(defn- generic-class ^Class [^Class super type-args method-names]
-  (let [k [super (vec type-args) (vec (sort method-names))]]
+(defn- generic-class ^Class [^Class super type-args method-names ctor-types]
+  (let [k [super (vec type-args) (vec (sort method-names)) (vec ctor-types)]]
     (or (get @cache k)
         (let [pkg   (package-name super)
               cname (str (when-not (empty? pkg) (str (.replace pkg \. \/) "/"))
                          "DynamicGenerated" (swap! counter inc))
-              bytes (generate-class super type-args cname method-names)
+              bytes (generate-class super type-args cname method-names ctor-types)
               cls   (define-in-loader super cname bytes)]
           (swap! cache assoc k cls)
           cls))))
@@ -190,11 +194,36 @@
   {\"Invoke\" (fn [x y] 0)}; the fn receives the (boxed) arguments of the method."
   ([super type-args] (new-generic super type-args {}))
   ([^Class super type-args impls]
-   (let [cls (generic-class super type-args (keys impls))
+   (let [cls (generic-class super type-args (keys impls) [])
          obj (.newInstance (.getConstructor cls (into-array Class [])) (object-array 0))]
      (.set (.getField cls "impl") obj
            (fn [method-name args] (apply (get impls method-name) args)))
      obj)))
+
+(defn new-generic-with
+  "As new-generic, for a constructor of super that takes arguments: ctor-types are the classes of its
+  parameters, as the erased signature declares them (interfaces and classes, not the type variables),
+  and ctor-args the values:
+
+    (new-generic-with List_1 [system.Object] [IEnumerable_1] [enumerable])
+
+  Only reference types are supported. IllegalArgumentException if the constructor does not exist, or
+  if the number of the arguments is not the one of the types."
+  [^Class super type-args ctor-types ctor-args]
+  (when (some #(.isPrimitive ^Class %) ctor-types)
+    (throw (IllegalArgumentException.
+            (str "The constructor parameters must be reference types: " (vec ctor-types)))))
+  (when-not (= (count ctor-types) (count ctor-args))
+    (throw (IllegalArgumentException.
+            (str "Expected " (count ctor-types) " constructor arguments, got " (count ctor-args)))))
+  (try
+    (.getDeclaredConstructor super (into-array Class ctor-types))
+    (catch NoSuchMethodException _
+      (throw (IllegalArgumentException.
+              (str "No constructor " (.getSimpleName super) (vec (map #(.getSimpleName ^Class %) ctor-types))
+                   " in " (.getName super))))))
+  (let [cls (generic-class super type-args [] ctor-types)]
+    (.newInstance (.getConstructor cls (into-array Class ctor-types)) (object-array ctor-args))))
 
 (def ^:private delegate-method "Invoke")
 

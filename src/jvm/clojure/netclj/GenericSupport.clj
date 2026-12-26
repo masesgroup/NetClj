@@ -28,7 +28,8 @@
   Super<TypeArg1, ...>. Methods named in `impls` are overridden and forwarded to Clojure fns.
 
   Entry points: `new-generic` and `new-generic-with` (for the constructors that take arguments), `comparer`,
-  `equality-comparer` and `disposable` for the interfaces implemented from Clojure, `delegate` for the generic delegates, `new-list`, `new-dictionary`
+  `equality-comparer` and `disposable` for the interfaces implemented from Clojure, `delegate` for the generic delegates,
+  `->net` and `->clj` for the native types (the type arguments can be given as `:int`, `:string`, ...), `new-list`, `new-dictionary`
   and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
   of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
@@ -36,7 +37,7 @@
   (:require [clojure.string :as string])
   (:import [clojure.asm ClassWriter Opcodes Type]
            [clojure.lang RT]
-           [java.lang.reflect InvocationTargetException Method Modifier TypeVariable]))
+           [java.lang.reflect InvocationTargetException Method Modifier ParameterizedType TypeVariable]))
 
 (def ^:private cache (atom {}))
 (def ^:private counter (atom 0))
@@ -190,13 +191,15 @@
           (swap! cache assoc k cls)
           cls))))
 
+(declare class-by-name resolve-type-args invoke invoke-static)
+
 (defn new-generic
   "Creates an instance of an anonymous-like subclass of super parameterized with type-args
   (a vector of classes). impls maps a method name to the fn that implements it, e.g.
   {\"Invoke\" (fn [x y] 0)}; the fn receives the (boxed) arguments of the method."
   ([super type-args] (new-generic super type-args {}))
   ([^Class super type-args impls]
-   (let [cls (generic-class super type-args (keys impls) [])
+   (let [cls (generic-class super (resolve-type-args type-args) (keys impls) [])
          obj (.newInstance (.getConstructor cls (into-array Class [])) (object-array 0))]
      (.set (.getField cls "impl") obj
            (fn [method-name args] (apply (get impls method-name) args)))
@@ -224,7 +227,7 @@
       (throw (IllegalArgumentException.
               (str "No constructor " (.getSimpleName super) (vec (map #(.getSimpleName ^Class %) ctor-types))
                    " in " (.getName super))))))
-  (let [cls (generic-class super type-args [] ctor-types)]
+  (let [cls (generic-class super (resolve-type-args type-args) [] ctor-types)]
     (.newInstance (.getConstructor cls (into-array Class ctor-types)) (object-array ctor-args))))
 
 (def ^:private delegate-method "Invoke")
@@ -252,6 +255,133 @@
               (str "Class " class-name " not found: is the JCOReflector artifact of the runtime in the classpath?")
               e)))))
 
+(def ^:private native-types
+  "The native types of the generics: the reflected wrapper that JCOReflector generates for each of them."
+  {:int     "system.Int32"
+   :long    "system.Int64"
+   :short   "system.Int16"
+   :byte    "system.Byte"
+   :double  "system.Double"
+   :single  "system.Single"
+   :float   "system.Single"
+   :boolean "system.Boolean"
+   :char    "system.Char"
+   :string  "org.mases.jcobridge.netreflection.NetString"})
+
+(def ^:private java-native-types
+  "The Java classes of the native types that have a wrapper (System.Byte is unsigned: use :byte)."
+  {"java.lang.Integer"   "system.Int32"
+   "java.lang.Long"      "system.Int64"
+   "java.lang.Short"     "system.Int16"
+   "java.lang.Double"    "system.Double"
+   "java.lang.Float"     "system.Single"
+   "java.lang.Boolean"   "system.Boolean"
+   "java.lang.Character" "system.Char"
+   "java.lang.String"    "org.mases.jcobridge.netreflection.NetString"})
+
+(def ^:private native-wrapper-names (set (vals native-types)))
+
+(defn- native-wrapper? [^Class c]
+  (contains? native-wrapper-names (.getName c)))
+
+(defn- resolve-type-arg
+  "A type argument as a class: a keyword of the native types (:int, :string, ...) or the Java class of a
+  native type (Integer, String, ...) gives the reflected wrapper; any other class stays as it is."
+  ^Class [t]
+  (cond
+    (keyword? t) (class-by-name
+                  (or (get native-types t)
+                      (throw (IllegalArgumentException.
+                              (str "Unknown native type " t ": " (string/join ", " (sort (keys native-types))))))))
+    (class? t)   (if-let [wrapper (get java-native-types (.getName ^Class t))]
+                   (class-by-name wrapper)
+                   t)
+    :else        (throw (IllegalArgumentException.
+                         (str "A type argument must be a class or a keyword of the native types, got " (pr-str t))))))
+
+(defn- resolve-type-args [type-args]
+  (mapv resolve-type-arg type-args))
+
+(def ^:private reflected-class
+  (delay (class-by-name "org.mases.jcobridge.netreflection.IJCOBridgeReflected")))
+
+(defn- reflected? [v]
+  (and (some? v) (.isInstance ^Class @reflected-class v)))
+
+(defn- integral? [v]
+  (or (instance? Long v) (instance? Integer v) (instance? Short v) (instance? Byte v)))
+
+(defn- native-convertible?
+  "True if the native value v can become an instance of the wrapper w (the range is checked by the conversion)."
+  [^Class w v]
+  (case (.getName w)
+    ("system.Int32" "system.Int64" "system.Int16" "system.Byte") (integral? v)
+    ("system.Double" "system.Single") (instance? Number v)
+    "system.Boolean" (instance? Boolean v)
+    "system.Char" (instance? Character v)
+    "org.mases.jcobridge.netreflection.NetString" (instance? String v)
+    false))
+
+(defn- native->wrapper
+  "The instance of the wrapper w for the native value v: IllegalArgumentException if it is not a value of
+  that type or if it is out of range."
+  [^Class w v]
+  (when-not (native-convertible? w v)
+    (throw (IllegalArgumentException.
+            (str "Cannot convert " (pr-str v) " (" (.getName (class v)) ") to " (.getName w)))))
+  (invoke-static w "valueOf"
+                 (case (.getName w)
+                   "system.Byte" (if (<= 0 (long v) 255)
+                                   (unchecked-byte v)
+                                   (throw (IllegalArgumentException.
+                                           (str "Value out of range for System.Byte (0-255): " v))))
+                   ("system.Int32" "system.Int64" "system.Int16") (long v)
+                   "system.Single" (float v)
+                   "system.Double" (double v)
+                   v)))
+
+(defn ->net
+  "The reflected wrapper of the native value x for the native type t (:int, :string, ... or the Java
+  class): (->net :int 42). A value that is already reflected is returned as it is. An
+  IllegalArgumentException if t is not a native type, or x is not a value of it."
+  [t x]
+  (let [w (resolve-type-arg t)]
+    (cond
+      (not (native-wrapper? w)) (throw (IllegalArgumentException. (str (.getName w) " is not a native type")))
+      (reflected? x) x
+      :else (native->wrapper w x))))
+
+(defn ->clj
+  "The Clojure value of x if it is the wrapper of a native type, otherwise x itself. System.Byte, which is
+  unsigned, gives a number from 0 to 255; System.Single gives a double."
+  [x]
+  (if (and (reflected? x) (native-wrapper? (class x)))
+    (let [v (invoke x "getValue")]
+      (case (.getName (class x))
+        "system.Byte" (bit-and 0xFF (long v))
+        "system.Single" (double v)
+        v))
+    x))
+
+(defn- type-bindings
+  "The actual type arguments of the class generated by new-generic: the map from the type variable of the
+  generic class to the class."
+  [^Class cls]
+  (let [g (.getGenericSuperclass cls)]
+    (if (instance? ParameterizedType g)
+      (zipmap (.getTypeParameters ^Class (.getRawType ^ParameterizedType g))
+              (.getActualTypeArguments ^ParameterizedType g))
+      {})))
+
+(defn- native-target
+  "The wrapper of the native type that the parameter i of m takes: it is declared with a type variable
+  that is bound to one of them."
+  [^Method m i bindings]
+  (let [t (aget (.getGenericParameterTypes m) i)]
+    (when (instance? TypeVariable t)
+      (let [b (get bindings t)]
+        (when (and (instance? Class b) (native-wrapper? b)) b)))))
+
 (defn- arg-matches?
   "True if the value a can be passed to a parameter of type p. Numbers are accepted for the primitive
   parameters, as Clojure does: the integral ones only from integral values."
@@ -266,22 +396,49 @@
                        (or (instance? Long a) (instance? Integer a) (instance? Short a) (instance? Byte a)))
     :else (.isAssignableFrom p (class a))))
 
+(defn- in-range
+  "The integral value v as a long, if it is between lo and hi (inclusive): IllegalArgumentException
+  otherwise, as the Clojure casts to short and byte do, but not the one to int, which throws an
+  ArithmeticException."
+  [what lo hi v]
+  (let [n (long v)]
+    (if (<= lo n hi)
+      n
+      (throw (IllegalArgumentException. (str "Value out of range for " what ": " v))))))
+
 (defn- coerce-arg
   "The value a in the form that Method.invoke needs for a parameter of type p."
   [^Class p a]
   (condp identical? p
-    Integer/TYPE (int a)
+    Integer/TYPE (int (in-range "int" Integer/MIN_VALUE Integer/MAX_VALUE a))
     Long/TYPE (long a)
-    Short/TYPE (short a)
-    Byte/TYPE (byte a)
+    Short/TYPE (short (in-range "short" Short/MIN_VALUE Short/MAX_VALUE a))
+    Byte/TYPE (byte (in-range "byte" Byte/MIN_VALUE Byte/MAX_VALUE a))
     Double/TYPE (double a)
     Float/TYPE (float a)
     a))
 
-(defn- applicable? [^Method m args]
+(defn- arg-ok?
+  "True if the value a can be passed to the parameter i of m: it matches the class, or it is a native value
+  for a parameter declared with the type variable of a native type."
+  [^Method m i ^Class p a bindings]
+  (or (arg-matches? p a)
+      (boolean (when-let [w (native-target m i bindings)]
+                 (and (some? a) (not (reflected? a)) (native-convertible? w a))))))
+
+(defn- convert-arg
+  "The value a in the form that Method.invoke needs for the parameter i of m."
+  [^Method m i ^Class p a bindings]
+  (if-let [w (when (and (some? a) (not (reflected? a)) (not (arg-matches? p a)))
+               (native-target m i bindings))]
+    (native->wrapper w a)
+    (coerce-arg p a)))
+
+(defn- applicable? [^Method m args bindings]
   (let [ptypes (.getParameterTypes m)]
     (and (= (alength ptypes) (count args))
-         (every? true? (map arg-matches? ptypes args)))))
+         (every? true? (map-indexed (fn [i [p a]] (arg-ok? m i p a bindings))
+                                    (map vector ptypes args))))))
 
 (defn- uses-type-variable?
   "True if a parameter of m is declared with a type variable, as Add(T) or Add(K, V)."
@@ -310,7 +467,8 @@
   most specific one is taken."
   ^Method [^Class cls ^String method-name static? args]
   (let [named      (methods-named cls method-name static?)
-        candidates (vec (filter #(applicable? % args) named))
+        bindings   (type-bindings cls)
+        candidates (vec (filter #(applicable? % args bindings) named))
         generic    (filterv uses-type-variable? candidates)
         pool       (if (seq generic) generic candidates)
         best       (filterv (fn [m] (every? #(or (identical? m %) (more-specific? m %)) pool)) pool)
@@ -337,9 +495,10 @@
 
 (defn- call-method
   "Calls m: an exception of the .NET side is rethrown as it is."
-  [^Method m target args]
+  [^Method m target args bindings]
   (try
-    (.invoke m target (object-array (map coerce-arg (.getParameterTypes m) args)))
+    (.invoke m target (object-array (map-indexed (fn [i [p a]] (convert-arg m i p a bindings))
+                                                 (map vector (.getParameterTypes m) args))))
     (catch InvocationTargetException e
       (throw (.getCause e)))))
 
@@ -350,20 +509,23 @@
     (invoke lst \"Add\" (system.Object.))   ; no type hint on the argument
     (invoke lst \"Sort\" comparison)        ; no reflection by hand
     (invoke lst \"Insert\" 0 x)             ; a Clojure number for an int parameter
+    (invoke ints \"Add\" 5)                 ; the list of :int takes a native value for the type variable
 
-  The method is selected by the number and by the classes of the arguments (nil matches any
-  reference type), then cached: the same call shape does not search it again. An
+  When the class has native types as type arguments (a list of :int), a native value is accepted for the
+  parameters declared with the type variable, and converted to the wrapper. The method is selected by
+  the number and by the classes of the arguments (nil matches any reference type), then cached: the same call shape does not search it again. An
   IllegalArgumentException lists the candidates if no method is applicable or if the call is
   ambiguous. The value returned is the one of the method, nil for void."
   [obj method-name & args]
   (when (nil? obj)
     (throw (IllegalArgumentException. (str "Cannot call " method-name " on nil"))))
-  (call-method (resolve-method (class obj) method-name false args) obj args))
+  (let [cls (class obj)]
+    (call-method (resolve-method cls method-name false args) obj args (type-bindings cls))))
 
 (defn invoke-static
   "Like invoke, for a static method of the class cls: (invoke-static UInt32 \"Parse\" \"7\")."
   [^Class cls method-name & args]
-  (call-method (resolve-method cls method-name true args) nil args))
+  (call-method (resolve-method cls method-name true args) nil args {}))
 
 (defn- add!
   "Adds the elements to a generic collection with its generic Add."
@@ -372,11 +534,13 @@
 
 (defn new-list
   "Creates a System.Collections.Generic.List<T>, where T is elem-class (a reflected class, for
-  example system.Object or system.UInt32), optionally with the initial elements of the collection
-  elems, whose items must be instances of reflected classes:
+  example system.Object or system.UInt32, or a native type: :int, :string, ...), optionally with the
+  initial elements of the collection elems, whose items must be instances of reflected classes, or
+  native values if T is a native type:
 
     (new-list system.Object)
     (new-list system.UInt32 [(UInt32/Parse \"1\") (UInt32/Parse \"2\")])
+    (new-list :int [1 2 3])
 
   The result is a List_1: hint it as such to call its methods."
   ([elem-class]

@@ -26,7 +26,7 @@ NetClj fills that gap with the namespace `netclj.GenericSupport`, which generate
 ```
 
 - `super` is the generated generic class to instantiate, for example `List_1` or `Comparison_1`.
-- `type-args` is a vector of classes, one for each type parameter, for example `[system.Object]`. Each one must satisfy the `IJCOBridgeReflected` bound: see [What to expect from the generic classes](#what-to-expect-from-the-generic-classes).
+- `type-args` is a vector with one element for each type parameter, for example `[system.Object]`. An element is a class that satisfies the `IJCOBridgeReflected` bound (see [What to expect from the generic classes](#what-to-expect-from-the-generic-classes)), or a native type given as a keyword or as its Java class: `[:int]`, `[String]` (see [The native types](#the-native-types)).
 - `impls` is an optional map from a method name to the Clojure function that implements it, for example `{"Invoke" (fn [x y] 0)}`. It is meant for the classes whose virtual methods must be overridden from Clojure; for the delegates, which have the single method `Invoke`, use [`delegate`](#the-delegate-function). The function receives the boxed arguments of the method.
 
 The return value is an instance of a public subclass of `super`, with a no-argument constructor and the `Signature` attribute `Super<TypeArg1, ...>`.
@@ -110,11 +110,48 @@ For some .NET interfaces JCOReflector generates a `<Interface>Listener` class (`
 
 They create a `List<T>`, a `HashSet<T>` and a `Dictionary<TKey, TValue>`, optionally with the initial content.
 
-- The type arguments are reflected classes, like in `new-generic`: for example `system.Object` or `system.UInt32`.
-- `elems` is any sequence of instances of reflected classes. `entries` is a map or a sequence of `[key value]` pairs, with keys and values that are instances of reflected classes. An element of another kind, such as a Clojure number, is rejected with an `IllegalArgumentException`.
+- The type arguments are the ones of `new-generic`: reflected classes, such as `system.Object` or `system.UInt32`, or native types, such as `:int` or `:string`.
+- `elems` is any sequence of instances of reflected classes, or of native values if the type argument is a native type: `(gs/new-list :int [1 2 3])`. `entries` is a map or a sequence of `[key value]` pairs, with the same rule for keys and values. An element of another kind, such as a Clojure number for a list of `system.Object`, is rejected with an `IllegalArgumentException`.
 - The elements are added with [`invoke`](#the-invoke-and-invoke-static-functions), which selects the generic `Add(T)` or `Add(K, V)` and never the explicit-interface overload that Clojure would bind.
 - The result is an instance of `List_1`, `HashSet_1` or `Dictionary_2`: hint it as such to call its methods.
 - The classes are looked up by name when the function is called: the artifact of the runtime must be in the classpath, otherwise an `IllegalArgumentException` says which class is missing.
+
+## The native types
+
+```clojure
+(gs/new-list :int [1 2 3])
+(gs/new-dictionary :string :int {"a" 1 "b" 2})
+(gs/->net :int 42)        ; the wrapper of the native value
+(gs/->clj wrapper)        ; the Clojure value of a wrapper
+```
+
+The native types, such as `int` or `String`, cannot fill a type parameter, because every one is bounded by `IJCOBridgeReflected`. JCOReflector generates a reflected wrapper for each of them, and the helpers accept the native type in place of the wrapper, as a keyword or as its Java class:
+
+| Keyword | Java class | Reflected wrapper |
+|:--|:--|:--|
+| `:int` | `Integer` | `system.Int32` |
+| `:long` | `Long` | `system.Int64` |
+| `:short` | `Short` | `system.Int16` |
+| `:byte` | | `system.Byte` (unsigned, from 0 to 255) |
+| `:double` | `Double` | `system.Double` |
+| `:single`, `:float` | `Float` | `system.Single` |
+| `:boolean` | `Boolean` | `system.Boolean` |
+| `:char` | `Character` | `system.Char` |
+| `:string` | `String` | `NetString` |
+
+- Every function that takes type arguments (`new-generic`, `new-generic-with`, `delegate`, the collection constructors, the comparers) accepts them. The `Signature` of the generated class names the wrapper, which is what JCOBridge reads. The wrapper classes can still be used directly.
+- With a native type argument the values are native. The initial elements of the collections are, and so are the arguments of [`invoke`](#the-invoke-and-invoke-static-functions) for the parameters declared with the type variable: `(gs/invoke lst "Add" 4)` on a list of `:int`. The conversion is based on the type arguments in the signature of the class that was created.
+- `->net` converts a native value into the wrapper of the type given, and returns a value that is already reflected as it is. `->clj` converts a wrapper into the Clojure value, and any other value is returned as it is. `system.Byte`, which is unsigned, gives a number from 0 to 255, and `system.Single` gives a double.
+- An `IllegalArgumentException` is thrown for an unknown keyword, for a value of another kind (a string for `:int`, or a decimal, since the integral types take integral values only) and for a value out of range (`300` for `:byte`, `5000000000` for `:int`).
+- The Clojure functions that .NET calls, those of `delegate`, `comparer` and `equality-comparer`, still receive the wrappers, also when the type argument is a keyword: `->clj` converts them.
+
+```clojure
+(let [lst (gs/new-list :int [1 2 3])]
+  (gs/invoke lst "Add" 4)
+  [(.getCount ^List_1 lst)                       ; => 4
+   (gs/invoke lst "Contains" 4)                  ; => true
+   (gs/->clj (gs/->net :byte 200))])             ; => 200
+```
 
 ## The `invoke` and `invoke-static` functions
 
@@ -196,7 +233,7 @@ The helper builds the bytecode of the subclass with the ASM copy that ships insi
 The rules are those of the classes generated by JCOReflector, and they are the same for every language. The ones that matter most when writing Clojure:
 
 - **Naming.** A generic type has the suffix `_<number of type parameters>` (`List_1`, `Dictionary_2`), to distinguish types with the same name and a different number of parameters.
-- **Type arguments are reflected classes.** Every type parameter is bounded by `IJCOBridgeReflected`, the marker interface of the generated classes, and this is what allows the type argument to cross the bridge. A plain Java type, such as `java.lang.String`, or a Java primitive cannot be a type argument: `System.String` and the native-mapped .NET primitives are mapped onto them. A value type that has no Java equivalent, such as `UInt32`, is a generated class and can be a type argument; the wrappers of the other primitives are `system.Boolean`, `system.Byte`, `system.Double`, `system.Float`, `system.Int16`, `system.Int32` and `system.Int64`.
+- **Type arguments are reflected classes.** Every type parameter is bounded by `IJCOBridgeReflected`, the marker interface of the generated classes, and this is what allows the type argument to cross the bridge. A plain Java type, such as `java.lang.String`, or a Java primitive cannot be a type argument as it is: the helpers accept it, or a keyword such as `:int`, and use the reflected wrapper in its place (see [The native types](#the-native-types)). A value type that has no Java equivalent, such as `UInt32`, is a generated class and can be a type argument; the wrappers of the other primitives are `system.Boolean`, `system.Byte`, `system.Char`, `system.Double`, `system.Int16`, `system.Int32`, `system.Int64` and `system.Single`, and `NetString` for the strings.
 - **Raw types.** When a .NET type fixes a type argument that the bound does not allow (for example `KeyedCollection<string, TItem>`), the reference is generated without type arguments: the class is usable, but loses the type information on that reference.
 - **Exceptions are not generic.** A .NET generic exception is generated as a plain class, and the member that would return the type parameter returns `IJCOBridgeReflected`.
 - **`ref` and `out` parameters** are passed through `JCORefOut`, with an existing instance supplied by the caller. The result of the call comes back through that instance.

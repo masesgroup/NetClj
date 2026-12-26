@@ -18,6 +18,7 @@
 # -----------------------------------------------------------------------------
 
 # --- generics ----------------------------------------------------------------
+generics.GenericNativeTypes -preparedefaultrtandrun
 generics.GenericConstructorArguments -preparedefaultrtandrun
 generics.GenericComparers -preparedefaultrtandrun
 generics.GenericAlternateEqualityComparerIsReflected -preparedefaultrtandrun

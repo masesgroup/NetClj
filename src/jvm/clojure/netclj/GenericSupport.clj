@@ -396,14 +396,24 @@
                        (or (instance? Long a) (instance? Integer a) (instance? Short a) (instance? Byte a)))
     :else (.isAssignableFrom p (class a))))
 
+(defn- in-range
+  "The integral value v as a long, if it is between lo and hi (inclusive): IllegalArgumentException
+  otherwise, as the Clojure casts to short and byte do, but not the one to int, which throws an
+  ArithmeticException."
+  [what lo hi v]
+  (let [n (long v)]
+    (if (<= lo n hi)
+      n
+      (throw (IllegalArgumentException. (str "Value out of range for " what ": " v))))))
+
 (defn- coerce-arg
   "The value a in the form that Method.invoke needs for a parameter of type p."
   [^Class p a]
   (condp identical? p
-    Integer/TYPE (int a)
+    Integer/TYPE (int (in-range "int" Integer/MIN_VALUE Integer/MAX_VALUE a))
     Long/TYPE (long a)
-    Short/TYPE (short a)
-    Byte/TYPE (byte a)
+    Short/TYPE (short (in-range "short" Short/MIN_VALUE Short/MAX_VALUE a))
+    Byte/TYPE (byte (in-range "byte" Byte/MIN_VALUE Byte/MAX_VALUE a))
     Double/TYPE (double a)
     Float/TYPE (float a)
     a))

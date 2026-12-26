@@ -97,6 +97,8 @@
   (assert-illegal-argument "A decimal for :int" #(gs/new-list :int [1.5]))
   (assert-illegal-argument "A value out of range for :byte" #(gs/new-list :byte [300]))
   (assert-illegal-argument "A value out of range for :int" #(gs/new-list :int [5000000000]))
+  (assert-illegal-argument "A value out of range for :short" #(gs/new-list :short [70000]))
+  (assert-illegal-argument "A value out of range for an int parameter" #(gs/invoke (gs/new-list :int) "Insert" 5000000000 1))
   (assert-illegal-argument "->net of a type that is not native" #(gs/->net system.Object 1))
   (assert-illegal-argument "->net of the wrong value" #(gs/->net :int "x")))
 

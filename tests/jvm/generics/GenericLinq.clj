@@ -54,17 +54,14 @@
 (defn- list-count [source]
   (.getCount ^List_1 (gs/invoke-static Enumerable "ToList" source)))
 
-;; The result of Func<T,TResult> is declared with the type variable TResult: the Invoke generated for the
-;; delegate returns the wrapper of the .NET value, and a Clojure boolean cannot take its place.
-(defn- boolean-wrapper [b]
-  (gs/invoke-static system.Boolean "valueOf" b))
-
 (defn- greater-than
   "Func<UInt32, bool>: true for the elements greater than limit."
   [limit]
   (let [^UInt32 bound (uint limit)]
-    (gs/delegate Func_2 [system.UInt32 system.Boolean]
-                 (fn [x] (boolean-wrapper (pos? (.CompareTo ^UInt32 x bound)))))))
+    ;; the result is declared with the type variable TResult: :boolean makes the Clojure boolean the wrapper
+    ;; that .NET needs, while the argument stays the wrapper of UInt32
+    (gs/delegate Func_2 [system.UInt32 :boolean]
+                 (fn [x] (pos? (.CompareTo ^UInt32 x bound))))))
 
 (defn- test-the-source-is-enumerated []
   (assert-equals "Count of the source" 5 (linq-count (numbers 1 2 3 4 5))))
@@ -74,22 +71,22 @@
     (assert-equals "Count of Where" 3 (linq-count result))
     (assert-equals "ToList of Where" 3 (list-count result))))
 
+;; The projection is to :int, a type that has a native Java counterpart, as the result of a delegate.
 (defn- test-select-projects-each-element []
-  (let [seven (uint 7)
-        project (gs/delegate Func_2 [system.UInt32 system.UInt32] (fn [_] seven))
+  (let [project (gs/delegate Func_2 [system.UInt32 :int] (fn [_] 7))
         result (gs/invoke-static Enumerable "Select" (numbers 1 2 3 4 5) project)]
     (assert-equals "Count of Select" 5 (linq-count result))))
 
 (defn- test-where-then-select []
   (let [filtered (gs/invoke-static Enumerable "Where" (numbers 1 2 3 4 5) (greater-than 3))
-        same (gs/delegate Func_2 [system.UInt32 system.UInt32] identity)
-        projected (gs/invoke-static Enumerable "Select" filtered same)]
+        one (gs/delegate Func_2 [system.UInt32 :int] (fn [_] 1))
+        projected (gs/invoke-static Enumerable "Select" filtered one)]
     (assert-equals "Count after Where and Select" 2 (linq-count projected))))
 
 ;; Where(Func_2) and Where(Func_3) have the same arity: the class of the delegate decides.
 (defn- test-where-with-the-index []
-  (let [first-two (gs/delegate Func_3 [system.UInt32 system.Int32 system.Boolean]
-                               (fn [_ i] (boolean-wrapper (< (Long/parseLong (str i)) 2))))
+  (let [first-two (gs/delegate Func_3 [system.UInt32 :int :boolean]
+                               (fn [_ i] (< i 2)))
         result (gs/invoke-static Enumerable "Where" (numbers 5 6 7 8) first-two)]
     (assert-equals "Count of Where with the index" 2 (linq-count result))))
 

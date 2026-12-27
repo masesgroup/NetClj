@@ -54,14 +54,17 @@
 (defn- list-count [source]
   (.getCount ^List_1 (gs/invoke-static Enumerable "ToList" source)))
 
+;; The result of Func<T,TResult> is declared with the type variable TResult: the Invoke generated for the
+;; delegate returns the wrapper of the .NET value, and a Clojure boolean cannot take its place.
+(defn- boolean-wrapper [b]
+  (gs/invoke-static system.Boolean "valueOf" b))
+
 (defn- greater-than
   "Func<UInt32, bool>: true for the elements greater than limit."
   [limit]
   (let [^UInt32 bound (uint limit)]
-    ;; the result is declared with the type variable TResult: :boolean makes the Clojure boolean the wrapper
-    ;; that .NET needs, while the argument stays the wrapper of UInt32
-    (gs/delegate Func_2 [system.UInt32 :boolean]
-                 (fn [x] (pos? (.CompareTo ^UInt32 x bound))))))
+    (gs/delegate Func_2 [system.UInt32 system.Boolean]
+                 (fn [x] (boolean-wrapper (pos? (.CompareTo ^UInt32 x bound)))))))
 
 (defn- test-the-source-is-enumerated []
   (assert-equals "Count of the source" 5 (linq-count (numbers 1 2 3 4 5))))
@@ -85,8 +88,8 @@
 
 ;; Where(Func_2) and Where(Func_3) have the same arity: the class of the delegate decides.
 (defn- test-where-with-the-index []
-  (let [first-two (gs/delegate Func_3 [system.UInt32 system.Int32 :boolean]
-                               (fn [_ i] (< (Long/parseLong (str i)) 2)))
+  (let [first-two (gs/delegate Func_3 [system.UInt32 system.Int32 system.Boolean]
+                               (fn [_ i] (boolean-wrapper (< (Long/parseLong (str i)) 2))))
         result (gs/invoke-static Enumerable "Where" (numbers 5 6 7 8) first-two)]
     (assert-equals "Count of Where with the index" 2 (linq-count result))))
 

@@ -25,7 +25,7 @@
   (:require [netclj.GenericSupport :as gs]
             [netclj.NetClj :as netclj])
   (:import [system Console Environment Func_2 Func_3 UInt32]
-           [system.collections.generic IEnumerable_1 List_1]
+           [system.collections.generic IEnumerable_1Implementation List_1]
            [system.linq Enumerable]))
 
 (defn- assert-equals [what expected actual]
@@ -42,9 +42,10 @@
   (gs/invoke-static UInt32 "Parse" (str n)))
 
 ;; List_1 extends NetObjectEnumerable and does not implement IEnumerable_1, which is what the methods of
-;; Enumerable take: the static IEnumerable_1.ToIEnumerable_1 gives the interface of the same .NET object.
+;; Enumerable take: IEnumerable_1Implementation gives the interface of the same .NET object.
 (defn- numbers [& ns]
-  (gs/invoke-static IEnumerable_1 "ToIEnumerable_1" (gs/new-list system.UInt32 (map uint ns))))
+  (let [lst (gs/new-list system.UInt32 (map uint ns))]
+    (IEnumerable_1Implementation. (.getJCOInstance ^List_1 lst))))
 
 ;; The queries are evaluated by the .NET side (Count, ToList): the result is not iterated from Java.
 (defn- linq-count [source]
@@ -57,8 +58,13 @@
   "Func<UInt32, bool>: true for the elements greater than limit."
   [limit]
   (let [^UInt32 bound (uint limit)]
-    (gs/delegate Func_2 [system.UInt32 system.Boolean]
+    ;; the result is declared with the type variable TResult: :boolean makes the Clojure boolean the wrapper
+    ;; that .NET needs, while the argument stays the wrapper of UInt32
+    (gs/delegate Func_2 [system.UInt32 :boolean]
                  (fn [x] (pos? (.CompareTo ^UInt32 x bound))))))
+
+(defn- test-the-source-is-enumerated []
+  (assert-equals "Count of the source" 5 (linq-count (numbers 1 2 3 4 5))))
 
 (defn- test-where-with-a-predicate []
   (let [result (gs/invoke-static Enumerable "Where" (numbers 1 2 3 4 5) (greater-than 2))]
@@ -79,7 +85,7 @@
 
 ;; Where(Func_2) and Where(Func_3) have the same arity: the class of the delegate decides.
 (defn- test-where-with-the-index []
-  (let [first-two (gs/delegate Func_3 [system.UInt32 system.Int32 system.Boolean]
+  (let [first-two (gs/delegate Func_3 [system.UInt32 system.Int32 :boolean]
                                (fn [_ i] (< (Long/parseLong (str i)) 2)))
         result (gs/invoke-static Enumerable "Where" (numbers 5 6 7 8) first-two)]
     (assert-equals "Count of Where with the index" 2 (linq-count result))))
@@ -92,6 +98,7 @@
 (defn -main [& args]
   (netclj/init args)
   (try
+    (test-the-source-is-enumerated)
     (test-where-with-a-predicate)
     (test-select-projects-each-element)
     (test-where-then-select)

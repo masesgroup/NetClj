@@ -62,7 +62,7 @@ The collections do not implement `IEnumerable_1` directly: the static `ToIEnumer
 A generic delegate (`Comparison_1`, `Action_1`, `Predicate_1`, `Func_N`, ...) has the single method `Invoke`, so the `impls` map is not needed: `delegate` is `new-generic` with `{"Invoke" f}`.
 
 - `super` and `type-args` are the same as in `new-generic`.
-- `f` is the Clojure function that implements `Invoke`. It receives the boxed arguments and its result is converted to the return type of `Invoke`: `void` discards it, `boolean` and `char` are unboxed, the other primitives go through `java.lang.Number`, and reference types are cast.
+- `f` is the Clojure function that implements `Invoke`. It receives the boxed arguments (native values if the type arguments are native types) and its result is converted to the return type of `Invoke`: `void` discards it, `boolean` and `char` are unboxed, the other primitives go through `java.lang.Number`, and reference types are cast.
 - The generated class is the one of `new-generic`, so delegates of the same class and type arguments share it.
 - An `IllegalArgumentException` is thrown if `f` is not a function, or if `super` has no overridable `Invoke` method.
 
@@ -79,7 +79,7 @@ For some .NET interfaces JCOReflector generates a `<Interface>Listener` class (`
 - **`comparer`** creates an `IComparer<T>`: `f` receives the two values and returns a number, negative, zero or positive.
 - **`equality-comparer`** creates an `IEqualityComparer<T>`: `equals-fn` receives two values and returns a boolean, `hash-fn` receives one value and returns an int. The result is passed to the constructors that take it, with [`new-generic-with`](#the-new-generic-with-function).
 - **`disposable`** creates an `IDisposable` whose `Dispose` calls `f`, with no arguments. The interface for .NET is the `getJCOInstance` of the result.
-- `type-arg` is the reflected class of `T`, and the values that the functions receive are instances of that class: for example `system.Int32` with `getValue`, or `NetString`.
+- `type-arg` is the reflected class of `T`, and the values that the functions receive are instances of that class: for example `system.Int32` with `getValue`, or `NetString`. If `type-arg` is a native type (`:int`, `:string`), the functions receive native values instead: `(gs/comparer :int (fn [x y] (compare y x)))`.
 - The listeners are `AutoCloseable`: `with-open` closes them at the end of the use. Do not close one while .NET still uses it, as the comparer of a dictionary.
 - Only the interfaces that have a listener can be implemented: today `IComparer<T>`, `IEqualityComparer<T>` and `IDisposable`.
 - An `IllegalArgumentException` is thrown if an implementation is not a function, or if the class of the listener is not in the classpath.
@@ -143,7 +143,7 @@ The native types, such as `int` or `String`, cannot fill a type parameter, becau
 - With a native type argument the values are native. The initial elements of the collections are, and so are the arguments of [`invoke`](#the-invoke-and-invoke-static-functions) for the parameters declared with the type variable: `(gs/invoke lst "Add" 4)` on a list of `:int`. The conversion is based on the type arguments in the signature of the class that was created.
 - `->net` converts a native value into the wrapper of the type given, and returns a value that is already reflected as it is. `->clj` converts a wrapper into the Clojure value, and any other value is returned as it is. `system.Byte`, which is unsigned, gives a number from 0 to 255, and `system.Single` gives a double.
 - An `IllegalArgumentException` is thrown for an unknown keyword, for a value of another kind (a string for `:int`, or a decimal, since the integral types take integral values only) and for a value out of range (`300` for `:byte`, `5000000000` for `:int`).
-- The Clojure functions that .NET calls, those of `delegate`, `comparer` and `equality-comparer`, still receive the wrappers, also when the type argument is a keyword: `->clj` converts them.
+- The Clojure functions that .NET calls (those of `delegate`, `comparer`, `equality-comparer` and the `impls` of `new-generic`) receive native values when the type argument is a native type, and return the native value for the result declared with the type variable: see [Native values in the callbacks](#native-values-in-the-callbacks).
 
 ```clojure
 (let [lst (gs/new-list :int [1 2 3])]
@@ -152,6 +152,25 @@ The native types, such as `int` or `String`, cannot fill a type parameter, becau
    (gs/invoke lst "Contains" 4)                  ; => true
    (gs/->clj (gs/->net :byte 200))])             ; => 200
 ```
+
+### Native values in the callbacks
+
+The conversion is chosen by the way the type argument is given:
+
+- a native type (`:int`, `Integer`, ...): the function receives native values, and returns a native value for a result declared with the type variable;
+- a wrapper class (`system.Int32`): the function receives and returns the wrappers, as before.
+
+```clojure
+;; native values: the type is a keyword
+(gs/comparer :int (fn [x y] (compare y x)))
+;; the wrappers: the type is the class
+(gs/comparer system.Int32 (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))
+
+;; a Func<int, bool>: the native boolean becomes the wrapper that the result of the delegate needs
+(gs/delegate Func_2 [:int :boolean] (fn [x] (> x 1)))
+```
+
+The conversion is done once, when the object is created: the arguments declared with the type variable of a native type go through `->clj`, and the result, if declared with one (the `TResult` of `Func<T,TResult>`), through `->net`. The primitive results (`int` of `Compare`, `boolean` of `Predicate` and `EqualsGeneric`) are not affected. It applies to the methods declared by the class that is passed to `new-generic`: for a method inherited from a superclass with its own type variables nothing is converted.
 
 ## The `invoke` and `invoke-static` functions
 

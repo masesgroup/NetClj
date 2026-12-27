@@ -191,7 +191,7 @@
           (swap! cache assoc k cls)
           cls))))
 
-(declare class-by-name resolve-type-args invoke invoke-static)
+(declare class-by-name resolve-type-args invoke invoke-static native-variables native-impl)
 
 (defn new-generic
   "Creates an instance of an anonymous-like subclass of super parameterized with type-args
@@ -199,10 +199,14 @@
   {\"Invoke\" (fn [x y] 0)}; the fn receives the (boxed) arguments of the method."
   ([super type-args] (new-generic super type-args {}))
   ([^Class super type-args impls]
-   (let [cls (generic-class super (resolve-type-args type-args) (keys impls) [])
-         obj (.newInstance (.getConstructor cls (into-array Class [])) (object-array 0))]
+   (let [cls     (generic-class super (resolve-type-args type-args) (keys impls) [])
+         natives (native-variables super type-args)
+         wrapped (into {} (map (fn [[method-name f]]
+                                 [method-name (native-impl (find-method super method-name) natives f)])
+                               impls))
+         obj     (.newInstance (.getConstructor cls (into-array Class [])) (object-array 0))]
      (.set (.getField cls "impl") obj
-           (fn [method-name args] (apply (get impls method-name) args)))
+           (fn [method-name args] (apply (get wrapped method-name) args)))
      obj)))
 
 (defn new-generic-with
@@ -240,6 +244,8 @@
 
   It is `new-generic` with {\"Invoke\" f}: same cache, the fn receives the (boxed) arguments and its
   result is converted to the return type of Invoke (void, boolean, numbers and objects).
+  With native type arguments (`:int`, `:boolean`, ...) `f` receives native values, and returns the native
+  value for the result declared with a type variable: (delegate Func_2 [:int :boolean] (fn [x] (> x 1))).
   IllegalArgumentException if `f` is not a function or `super` has no overridable Invoke method."
   [^Class super type-args f]
   (when-not (ifn? f)
@@ -381,6 +387,34 @@
     (when (instance? TypeVariable t)
       (let [b (get bindings t)]
         (when (and (instance? Class b) (native-wrapper? b)) b)))))
+
+(defn- native-requested?
+  "True if the type argument t was given as a native type: a keyword or the Java class of a native type."
+  [t]
+  (or (keyword? t)
+      (and (class? t) (contains? java-native-types (.getName ^Class t)))))
+
+(defn- native-variables
+  "The map from the type variable of super to the wrapper class, for the type arguments that were given
+  as native types."
+  [^Class super type-args]
+  (into {} (keep-indexed (fn [i t]
+                           (when (native-requested? t)
+                             [(aget (.getTypeParameters super) i) (resolve-type-arg t)]))
+                         type-args)))
+
+(defn- native-impl
+  "The fn that .NET calls for the method m, which runs f with native values: the arguments declared with the
+  type variable of a native type are converted to Clojure values, and the result, if m returns one, to
+  the wrapper. If m has none of them, f is returned as it is."
+  [^Method m natives f]
+  (let [params  (mapv #(contains? natives %) (.getGenericParameterTypes m))
+        result  (get natives (.getGenericReturnType m))]
+    (if-not (or (some true? params) result)
+      f
+      (fn [& args]
+        (let [value (apply f (map (fn [native? a] (if native? (->clj a) a)) params args))]
+          (if result (->net result value) value))))))
 
 (defn- arg-matches?
   "True if the value a can be passed to a parameter of type p. Numbers are accepted for the primitive
@@ -583,8 +617,9 @@
 
 (defn comparer
   "Creates a System.Collections.Generic.IComparer<T> implemented by the Clojure fn f, where T is type-arg
-  (a reflected class, for example system.Int32). f receives the two values, as instances of the reflected
-  class, and returns a number: negative, zero or positive.
+  (a reflected class, for example system.Int32, or a native type: :int). f receives the two values, as
+  instances of the reflected class, or as native values if the type is a native one, and returns a number:
+  negative, zero or positive.
 
     (comparer system.Int32 (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))
 
@@ -597,7 +632,7 @@
 (defn equality-comparer
   "Creates a System.Collections.Generic.IEqualityComparer<T> implemented by the Clojure fns equals-fn
   (two values, returns a boolean) and hash-fn (one value, returns an int), where T is type-arg. The values
-  are instances of the reflected class. It is the IEqualityComparer_1 to pass to the constructors that
+  are instances of the reflected class, or native values if type-arg is a native type (:string). It is the IEqualityComparer_1 to pass to the constructors that
   take it: see new-generic-with.
 
     (new-generic-with Dictionary_2 [NetString Int32] [IEqualityComparer_1]

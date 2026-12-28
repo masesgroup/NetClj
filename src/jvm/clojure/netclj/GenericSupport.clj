@@ -29,7 +29,8 @@
 
   Entry points: `new-generic` and `new-generic-with` (for the constructors that take arguments), `comparer`,
   `equality-comparer` and `disposable` for the interfaces implemented from Clojure, `delegate` for the generic delegates,
-  `->net` and `->clj` for the native types (the type arguments can be given as `:int`, `:string`, ...), `new-list`, `new-dictionary`
+  `->net` and `->clj` for the native types (the type arguments can be given as `:int`, `:string`, ...),
+  `as-enumerable` and `enumerable` for the IEnumerable<T> of a .NET collection and of a Java one, `new-list`, `new-dictionary`
   and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
   of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
@@ -651,3 +652,38 @@
   [f]
   (check-fn "Dispose" f)
   (new-generic (class-by-name "system.IDisposableListener") [] {"Dispose" f}))
+
+(defn as-enumerable
+  "The System.Collections.Generic.IEnumerable<T> interface of the .NET collection coll, as the methods of
+  System.Linq.Enumerable take it: the collections extend NetObjectEnumerable and do not implement
+  IEnumerable_1. It wraps the JCO instance of coll in an IEnumerable_1Implementation.
+
+    (invoke-static Enumerable \"Where\" (as-enumerable lst) predicate)
+
+  The result is an Iterable, as the collections; its asIterable gives a typed iteration."
+  [coll]
+  (let [cls  (class-by-name "system.collections.generic.IEnumerable_1Implementation")
+        jco  (invoke coll "getJCOInstance")
+        ctor (or (first (filter (fn [^java.lang.reflect.Constructor c]
+                                  (let [params (.getParameterTypes c)]
+                                    (and (= 1 (alength params))
+                                         (.isAssignableFrom ^Class (aget params 0) (class jco)))))
+                                (.getConstructors cls)))
+                 (throw (IllegalArgumentException.
+                         (str "No constructor of " (.getName cls) " takes the JCO instance"))))]
+    (.newInstance ^java.lang.reflect.Constructor ctor (object-array [jco]))))
+
+(defn enumerable
+  "A System.Collections.Generic.IEnumerable<T> over the Java or Clojure collection coll (an Iterable), where
+  T is type-arg: a reflected class, or a native type (:int, :string, ...), and then the items of coll are
+  native values.
+
+    (invoke lst \"AddRange\" (enumerable :int [1 2 3]))
+
+  .NET enumerates coll when the result is used, and can do it more than once. An exception thrown by coll
+  reaches the .NET code that enumerates, and so its caller."
+  [type-arg coll]
+  (let [t     (resolve-type-arg type-arg)
+        items (if (native-wrapper? t) (map #(->net t %) coll) coll)]
+    (new-generic-with (class-by-name "system.collections.generic.IEnumerable_1Listener")
+                      [type-arg] [Iterable] [items])))

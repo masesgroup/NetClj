@@ -18,6 +18,7 @@
 # -----------------------------------------------------------------------------
 
 # --- generics ----------------------------------------------------------------
+generics.GenericEnumerables -preparedefaultrtandrun
 generics.GenericNativeCallbacks -preparedefaultrtandrun
 generics.GenericNativeTypes -preparedefaultrtandrun
 generics.GenericConstructorArguments -preparedefaultrtandrun
@@ -42,6 +43,7 @@ generics.GenericComparisonDelegateSortsAList -preparedefaultrtandrun
 generics.GenericDelegateHelper -preparedefaultrtandrun
 generics.GenericCollections -preparedefaultrtandrun
 generics.GenericInvoke -preparedefaultrtandrun
+generics.GenericLinq -preparedefaultrtandrun
 generics.GenericDictionaryWithTwoTypeArguments -preparedefaultrtandrun
 generics.GenericExceptionExposesBoundType -preparedefaultrtandrun
 generics.MissingAnonymousSubclassFails -preparedefaultrtandrun

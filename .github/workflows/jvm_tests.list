@@ -18,6 +18,11 @@
 # -----------------------------------------------------------------------------
 
 # --- generics ----------------------------------------------------------------
+generics.GenericEnumerables -preparedefaultrtandrun
+generics.GenericNativeCallbacks -preparedefaultrtandrun
+generics.GenericNativeTypes -preparedefaultrtandrun
+generics.GenericConstructorArguments -preparedefaultrtandrun
+generics.GenericComparers -preparedefaultrtandrun
 generics.GenericAlternateEqualityComparerIsReflected -preparedefaultrtandrun
 generics.GenericCastToGenericTypes -preparedefaultrtandrun
 generics.GenericConstructedEventHandlerTypeIsResolved -preparedefaultrtandrun
@@ -40,6 +45,7 @@ generics.GenericCollections -preparedefaultrtandrun
 generics.GenericInvoke -preparedefaultrtandrun
 generics.GenericIteratorContract -preparedefaultrtandrun
 generics.GenericIteration -preparedefaultrtandrun
+generics.GenericLinq -preparedefaultrtandrun
 generics.GenericDictionaryWithTwoTypeArguments -preparedefaultrtandrun
 generics.GenericExceptionExposesBoundType -preparedefaultrtandrun
 generics.MissingAnonymousSubclassFails -preparedefaultrtandrun

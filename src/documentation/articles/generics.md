@@ -200,6 +200,62 @@ The other rules:
 - The selected method is cached for each class, method name and classes of the arguments, so the same call shape does not search it again.
 - The value returned is the one of the method, `nil` for `void`. The exceptions of the .NET side are rethrown as they are.
 
+## Iterating the collections
+
+The generated classes of the enumerable .NET types (`List_1`, `HashSet_1`, `Dictionary_2`, ...) are `java.lang.Iterable`: the Clojure functions on the sequences work on them with no helper.
+
+```clojure
+(let [lst (gs/new-list :int [1 2 3])]
+  (count (seq lst))                    ; => 3
+  (count (into [] lst))                ; => 3
+  (reduce (fn [n _] (inc n)) 0 lst))   ; => 3, as map, doseq and the other sequence functions
+```
+
+- A dictionary gives one element for each entry. The order of a hash set or of a dictionary is not specified.
+- `count` does not work directly on an `Iterable` that is not a `Collection`: use `(count (seq x))`, or `reduce`.
+- A collection can be iterated more than once: each iteration asks .NET for a new enumerator.
+- **Typed iteration.** The `asIterable` of an `IEnumerable_1` (see [`as-enumerable`](#linq)) gives the elements as the reflected class of the type argument: `(reduce (fn [sum ^Int32 item] (+ sum (.getValue item))) 0 (gs/invoke numbers "asIterable"))`. The `IEnumerable_1` itself is an `Iterable` too, with untyped elements. Both iterate the result of a LINQ query.
+- **A failure of the .NET enumerator is an exception**, not the end of the elements: changing a list while it is iterated makes the loop fail with a `RuntimeException`, in the typed and in the untyped iteration.
+- Each step of the iteration goes through the bridge: for a large collection, a query evaluated on the .NET side (see [LINQ](#linq)) is cheaper than a sequence built in Clojure.
+- The Java `Iterator` follows its contract: `hasNext()` does not move the iterator, and `next()` works without a previous `hasNext()`. This needs the runtime embedded in JCOReflector 2.0.1.0: with the previous ones the enumerator was moved by `hasNext()`, and `seq` lost the first element.
+
+### Java collections seen by .NET
+
+```clojure
+(gs/enumerable type-arg coll)
+
+(gs/invoke lst "AddRange" (gs/enumerable :int [1 2 3]))
+```
+
+`enumerable` creates a `System.Collections.Generic.IEnumerable<T>` over a Java or Clojure collection, which .NET can enumerate: it is the argument that methods such as `AddRange` take.
+
+- `coll` is any `Iterable`: a Clojure vector or sequence, a Java list. `type-arg` is the reflected class of the elements (`system.Int32`) or a native type (`:int`, `:string`); with a native type the items of `coll` are native values, converted to the wrapper when .NET enumerates them.
+- .NET enumerates `coll` when the result is used, and can do it more than once: the same `enumerable` can be passed to two calls of `AddRange`.
+- An exception thrown by `coll` reaches the .NET code that enumerates it, and so the caller of that code, with its message.
+
+## LINQ
+
+`System.Linq.Enumerable` is reflected as a class of static generic methods: `invoke-static` selects the overload and [`delegate`](#the-delegate-function) creates the delegates.
+
+```clojure
+(import '[system Func_2 UInt32]
+        '[system.linq Enumerable])
+
+(let [numbers (gs/new-list system.UInt32 (map #(gs/invoke-static UInt32 "Parse" (str %)) [1 2 3 4 5]))
+      source  (gs/as-enumerable numbers)
+      two     (gs/invoke-static UInt32 "Parse" "2")
+      above   (gs/delegate Func_2 [system.UInt32 :boolean]
+                           (fn [x] (pos? (.CompareTo ^UInt32 x two))))
+      result  (gs/invoke-static Enumerable "Where" source above)]
+  (gs/invoke-static Enumerable "Count" result))   ; => 3
+```
+
+- **The source** is an `IEnumerable_1`, which the collections do not implement directly: `(gs/as-enumerable coll)` gives the interface of the same .NET object (it wraps its `getJCOInstance` in an `IEnumerable_1Implementation`). A Java or Clojure collection becomes one with [`enumerable`](#java-collections-seen-by-net).
+- **The delegates** have the element type among their type arguments: `Func_2 [system.UInt32 :boolean]` for a list of `UInt32`. The result of `Func<T,TResult>` is declared with the type variable `TResult`: with a native type, as `:boolean` or `:int`, the library converts the value of the Clojure function into the wrapper that .NET needs (see [Native values in the callbacks](#native-values-in-the-callbacks)).
+- **The queries are lazy**: `Where` and `Select` return a sequence that .NET evaluates when it is enumerated, and that is when the Clojure functions run. `Count` and `ToList` of `Enumerable` evaluate the query on the .NET side, with no iteration from Java.
+- **The overloads** `Where(Func_2)` and `Where(Func_3)`, where the second takes the index, have the same arity: the class of the delegate decides. A `nil` predicate matches both and is an error that lists them.
+- **A delegate whose result is a type without a native Java counterpart**, such as `UInt32`, cannot return its value to .NET: the bridge reports `Non primitive convertible object`. A projection of `Select` is to a native type, as `:int`.
+
 ## Examples
 
 ```clojure
@@ -263,6 +319,7 @@ The members of a class mirror the framework the artifact was generated from: a m
 
 ## Limits of the helper
 
+- **The result of a delegate.** A delegate whose result is declared with a type parameter returns to .NET only the types that have a native Java counterpart (`:int`, `:string`, `:boolean`, ...): a wrapper of a type without one, such as `UInt32`, is not converted by the bridge. See [LINQ](#linq).
 - **Constructors with arguments take reference types.** `new-generic` calls the constructor without arguments; [`new-generic-with`](#the-new-generic-with-function) reaches the ones with arguments, but only if their parameters are reference types: a primitive parameter, such as the capacity of `Dictionary<TKey,TValue>`, is not supported.
 - **Plain type arguments only.** The generated `Signature` lists every type argument as a simple class, so a parameterized type argument (`List<List<Foo>>`) cannot be expressed. JCOReflector agrees: it throws an `IllegalArgumentException` ("unsupported generic argument") for anything that is not a plain class.
 - **Overrides are selected by name.** If several overridable methods have the same name, the helper picks the first non-bridge one it finds in the hierarchy: one entry of `impls` cannot target a specific overload.

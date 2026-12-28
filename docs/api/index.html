@@ -83,7 +83,21 @@
 <ul>
 <li><a href="#netclj.genericsupport"><code>netclj.GenericSupport</code></a>  - Clojure cannot declare <code>new List_1&lt;T&gt;() {}</code>: proxy and gen-class do not write the generic Signature attribute of the superclass, which is what JCOReflector reads to learn the type arguments.
 <ul>
+<li><a href="#netclj.genericsupport/-%3Eclj"><code>-&gt;clj</code></a> - The Clojure value of x if it is the wrapper of a native type, otherwise x itself.</li>
+<li><a href="#netclj.genericsupport/-%3Enet"><code>-&gt;net</code></a> - The reflected wrapper of the native value x for the native type t (:int, :string, ...</li>
+<li><a href="#netclj.genericsupport/as-enumerable"><code>as-enumerable</code></a> - The System.Collections.Generic.IEnumerable<t> interface of the .NET collection coll, as the methods of System.Linq.Enumerable take it: the collections extend NetObjectEnumerable and do not implement IEnumerable_1.</t></li>
+<li><a href="#netclj.genericsupport/comparer"><code>comparer</code></a> - Creates a System.Collections.Generic.IComparer<t> implemented by the Clojure fn f, where T is type-arg (a reflected class, for example system.Int32, or a native type: :int).</t></li>
+<li><a href="#netclj.genericsupport/delegate"><code>delegate</code></a> - Creates an instance of the generic delegate class <code>super</code> parameterized with <code>type-args</code> (a vector of classes), whose method Invoke calls the Clojure fn <code>f</code>: (delegate Comparison_1 [system.Object] (fn [a b] 0)) It is <a href="#netclj.genericsupport/new-generic"><code>new-generic</code></a> with {&quot;Invoke&quot; f}: same cache, the fn receives the (boxed) arguments and its result is converted to the return type of Invoke (void, boolean, numbers and objects).</li>
+<li><a href="#netclj.genericsupport/disposable"><code>disposable</code></a> - Creates a System.IDisposable whose Dispose calls the Clojure fn f, with no arguments.</li>
+<li><a href="#netclj.genericsupport/enumerable"><code>enumerable</code></a> - A System.Collections.Generic.IEnumerable<t> over the Java or Clojure collection coll (an Iterable), where T is type-arg: a reflected class, or a native type (:int, :string, ...), and then the items of coll are native values.</t></li>
+<li><a href="#netclj.genericsupport/equality-comparer"><code>equality-comparer</code></a> - Creates a System.Collections.Generic.IEqualityComparer<t> implemented by the Clojure fns equals-fn (two values, returns a boolean) and hash-fn (one value, returns an int), where T is type-arg.</t></li>
+<li><a href="#netclj.genericsupport/invoke"><code>invoke</code></a> - Calls the instance method method-name of obj with the overload that javac would select, which Clojure cannot find because it sees only the erased signatures: (invoke lst &quot;Add&quot; (system.Object.)) ; no type hint on the argument (invoke lst &quot;Sort&quot; comparison) ; no reflection by hand (invoke lst &quot;Insert&quot; 0 x) ; a Clojure number for an int parameter (invoke ints &quot;Add&quot; 5) ; the list of :int takes a native value for the type variable When the class has native types as type arguments (a list of :int), a native value is accepted for the parameters declared with the type variable, and converted to the wrapper.</li>
+<li><a href="#netclj.genericsupport/invoke-static"><code>invoke-static</code></a> - Like invoke, for a static method of the class cls: (invoke-static UInt32 &quot;Parse&quot; &quot;7&quot;).</li>
+<li><a href="#netclj.genericsupport/new-dictionary"><code>new-dictionary</code></a> - Creates a System.Collections.Generic.Dictionary&lt;TKey, TValue&gt;, where TKey is key-class and TValue is value-class, optionally with the initial entries: a map or a sequence of [key value] pairs, whose keys and values must be instances of reflected classes: (new-dictionary system.Object system.Object [[k1 v1] [k2 v2]]) The result is a Dictionary_2.</li>
 <li><a href="#netclj.genericsupport/new-generic"><code>new-generic</code></a> - Creates an instance of an anonymous-like subclass of super parameterized with type-args (a vector of classes).</li>
+<li><a href="#netclj.genericsupport/new-generic-with"><code>new-generic-with</code></a> - As new-generic, for a constructor of super that takes arguments: ctor-types are the classes of its parameters, as the erased signature declares them (interfaces and classes, not the type variables), and ctor-args the values: (new-generic-with List_1 [system.Object] [IEnumerable_1] [enumerable]) Only reference types are supported.</li>
+<li><a href="#netclj.genericsupport/new-hash-set"><code>new-hash-set</code></a> - Creates a System.Collections.Generic.HashSet<t>, where T is elem-class, optionally with the initial elements elems: (new-hash-set system.Object [a b]).</t></li>
+<li><a href="#netclj.genericsupport/new-list"><code>new-list</code></a> - Creates a System.Collections.Generic.List<t>, where T is elem-class (a reflected class, for example system.Object or system.UInt32, or a native type: :int, :string, ...), optionally with the initial elements of the collection elems, whose items must be instances of reflected classes, or native values if T is a native type: (new-list system.Object) (new-list system.UInt32 [(UInt32/Parse &quot;1&quot;) (UInt32/Parse &quot;2&quot;)]) (new-list :int [1 2 3]) The result is a List_1: hint it as such to call its methods.</t></li>
 </ul>
 </li>
 <li><a href="#netclj.netclj"><code>netclj.NetClj</code></a>  - Entry point of NetClj: initialization of JCOReflector, and so of JCOBridge.
@@ -99,8 +113,134 @@ Signature attribute of the superclass, which is what JCOReflector reads to learn
 arguments. This namespace generates, at runtime, the same kind of class javac produces for
 an anonymous generic subclass: a public no-arg subclass whose Signature is
 Super&lt;TypeArg1, ...&gt;. Methods named in <code>impls</code> are overridden and forwarded to Clojure fns.</p>
-<p>Entry point: <a href="#netclj.genericsupport/new-generic"><code>new-generic</code></a>. The namespace does not depend on any JCOReflector runtime
-(net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure.</p>
+<p>Entry points: <a href="#netclj.genericsupport/new-generic"><code>new-generic</code></a> and <a href="#netclj.genericsupport/new-generic-with"><code>new-generic-with</code></a> (for the constructors that take arguments), <a href="#netclj.genericsupport/comparer"><code>comparer</code></a>,
+<a href="#netclj.genericsupport/equality-comparer"><code>equality-comparer</code></a> and <a href="#netclj.genericsupport/disposable"><code>disposable</code></a> for the interfaces implemented from Clojure, <a href="#netclj.genericsupport/delegate"><code>delegate</code></a> for the generic delegates,
+<a href="#netclj.genericsupport/-%3Enet"><code>-&gt;net</code></a> and <a href="#netclj.genericsupport/-%3Eclj"><code>-&gt;clj</code></a> for the native types (the type arguments can be given as <code>:int</code>, <code>:string</code>, ...),
+<a href="#netclj.genericsupport/as-enumerable"><code>as-enumerable</code></a> and <a href="#netclj.genericsupport/enumerable"><code>enumerable</code></a> for the IEnumerable<t> of a .NET collection and of a Java one, <a href="#netclj.genericsupport/new-list"><code>new-list</code></a>, <a href="#netclj.genericsupport/new-dictionary"><code>new-dictionary</code></a>
+and <a href="#netclj.genericsupport/new-hash-set"><code>new-hash-set</code></a> for the common collections, and <a href="#netclj.genericsupport/invoke"><code>invoke</code></a> and <a href="#netclj.genericsupport/invoke-static"><code>invoke-static</code></a> to call the methods
+of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
+runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
+collection classes are looked up by name when the constructors are called.</t></p>
+<h2 id="-clj"><a name="netclj.genericsupport/->clj"><code>-&gt;clj</code></a></h2>
+<pre><code class="lang-clojure">(-&gt;clj x)
+</code></pre>
+<p>Function.</p>
+<p>The Clojure value of x if it is the wrapper of a native type, otherwise x itself. System.Byte, which is
+unsigned, gives a number from 0 to 255; System.Single gives a double.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L361-L371">Source</a></sub></p>
+<h2 id="-net"><a name="netclj.genericsupport/->net"><code>-&gt;net</code></a></h2>
+<pre><code class="lang-clojure">(-&gt;net t x)
+</code></pre>
+<p>Function.</p>
+<p>The reflected wrapper of the native value x for the native type t (:int, :string, ... or the Java
+class): (-&gt;net :int 42). A value that is already reflected is returned as it is. An
+IllegalArgumentException if t is not a native type, or x is not a value of it.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L350-L359">Source</a></sub></p>
+<h2 id="as-enumerable"><a name="netclj.genericsupport/as-enumerable"><code>as-enumerable</code></a></h2>
+<pre><code class="lang-clojure">(as-enumerable coll)
+</code></pre>
+<p>Function.</p>
+<p>The System.Collections.Generic.IEnumerable<t> interface of the .NET collection coll, as the methods of
+System.Linq.Enumerable take it: the collections extend NetObjectEnumerable and do not implement
+IEnumerable_1. It wraps the JCO instance of coll in an IEnumerable_1Implementation.</t></p>
+<pre><code>(invoke-static Enumerable &quot;Where&quot; (as-enumerable lst) predicate)
+</code></pre>
+<p>The result is an Iterable, as the collections; its asIterable gives a typed iteration.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L656-L674">Source</a></sub></p>
+<h2 id="comparer"><a name="netclj.genericsupport/comparer"><code>comparer</code></a></h2>
+<pre><code class="lang-clojure">(comparer type-arg f)
+</code></pre>
+<p>Function.</p>
+<p>Creates a System.Collections.Generic.IComparer<t> implemented by the Clojure fn f, where T is type-arg
+(a reflected class, for example system.Int32, or a native type: :int). f receives the two values, as
+instances of the reflected class, or as native values if the type is a native one, and returns a number:
+negative, zero or positive.</t></p>
+<pre><code>(comparer system.Int32 (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))
+</code></pre>
+<p>The result is an IComparer_1 to pass to the .NET methods that take it (Sort), and is AutoCloseable:
+with-open closes it at the end of the use. Do not close it while .NET still uses it.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L619-L631">Source</a></sub></p>
+<h2 id="delegate"><a name="netclj.genericsupport/delegate"><code>delegate</code></a></h2>
+<pre><code class="lang-clojure">(delegate super type-args f)
+</code></pre>
+<p>Function.</p>
+<p>Creates an instance of the generic delegate class <code>super</code> parameterized with <code>type-args</code> (a
+vector of classes), whose method Invoke calls the Clojure fn <code>f</code>:</p>
+<pre><code>(delegate Comparison_1 [system.Object] (fn [a b] 0))
+</code></pre>
+<p>It is <a href="#netclj.genericsupport/new-generic"><code>new-generic</code></a> with {&quot;Invoke&quot; f}: same cache, the fn receives the (boxed) arguments and its
+result is converted to the return type of Invoke (void, boolean, numbers and objects).
+With native type arguments (<code>:int</code>, <code>:boolean</code>, ...) <code>f</code> receives native values, and returns the native
+value for the result declared with a type variable: (delegate Func_2 [:int :boolean] (fn [x] (&gt; x 1))).
+IllegalArgumentException if <code>f</code> is not a function or <code>super</code> has no overridable Invoke method.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L240-L255">Source</a></sub></p>
+<h2 id="disposable"><a name="netclj.genericsupport/disposable"><code>disposable</code></a></h2>
+<pre><code class="lang-clojure">(disposable f)
+</code></pre>
+<p>Function.</p>
+<p>Creates a System.IDisposable whose Dispose calls the Clojure fn f, with no arguments. The result is
+an IDisposableListener, AutoCloseable as comparer; the interface for .NET is its getJCOInstance.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L649-L654">Source</a></sub></p>
+<h2 id="enumerable"><a name="netclj.genericsupport/enumerable"><code>enumerable</code></a></h2>
+<pre><code class="lang-clojure">(enumerable type-arg coll)
+</code></pre>
+<p>Function.</p>
+<p>A System.Collections.Generic.IEnumerable<t> over the Java or Clojure collection coll (an Iterable), where
+T is type-arg: a reflected class, or a native type (:int, :string, ...), and then the items of coll are
+native values.</t></p>
+<pre><code>(invoke lst &quot;AddRange&quot; (enumerable :int [1 2 3]))
+</code></pre>
+<p>.NET enumerates coll when the result is used, and can do it more than once. An exception thrown by coll
+reaches the .NET code that enumerates, and so its caller.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L676-L689">Source</a></sub></p>
+<h2 id="equality-comparer"><a name="netclj.genericsupport/equality-comparer"><code>equality-comparer</code></a></h2>
+<pre><code class="lang-clojure">(equality-comparer type-arg equals-fn hash-fn)
+</code></pre>
+<p>Function.</p>
+<p>Creates a System.Collections.Generic.IEqualityComparer<t> implemented by the Clojure fns equals-fn
+(two values, returns a boolean) and hash-fn (one value, returns an int), where T is type-arg. The values
+are instances of the reflected class, or native values if type-arg is a native type (:string). It is the IEqualityComparer_1 to pass to the constructors that
+take it: see new-generic-with.</t></p>
+<pre><code>(new-generic-with Dictionary_2 [NetString Int32] [IEqualityComparer_1]
+                  [(equality-comparer NetString eq-fn hash-fn)])
+</code></pre>
+<p>It is AutoCloseable, as comparer.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L633-L647">Source</a></sub></p>
+<h2 id="invoke"><a name="netclj.genericsupport/invoke"><code>invoke</code></a></h2>
+<pre><code class="lang-clojure">(invoke obj method-name &amp; args)
+</code></pre>
+<p>Function.</p>
+<p>Calls the instance method method-name of obj with the overload that javac would select, which
+Clojure cannot find because it sees only the erased signatures:</p>
+<pre><code>(invoke lst &quot;Add&quot; (system.Object.))   ; no type hint on the argument
+(invoke lst &quot;Sort&quot; comparison)        ; no reflection by hand
+(invoke lst &quot;Insert&quot; 0 x)             ; a Clojure number for an int parameter
+(invoke ints &quot;Add&quot; 5)                 ; the list of :int takes a native value for the type variable
+</code></pre>
+<p>When the class has native types as type arguments (a list of :int), a native value is accepted for the
+parameters declared with the type variable, and converted to the wrapper. The method is selected by
+the number and by the classes of the arguments (nil matches any reference type), then cached: the same call shape does not search it again. An
+IllegalArgumentException lists the candidates if no method is applicable or if the call is
+ambiguous. The value returned is the one of the method, nil for void.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L540-L558">Source</a></sub></p>
+<h2 id="invoke-static"><a name="netclj.genericsupport/invoke-static"><code>invoke-static</code></a></h2>
+<pre><code class="lang-clojure">(invoke-static cls method-name &amp; args)
+</code></pre>
+<p>Function.</p>
+<p>Like invoke, for a static method of the class cls: (invoke-static UInt32 &quot;Parse&quot; &quot;7&quot;).</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L560-L563">Source</a></sub></p>
+<h2 id="new-dictionary"><a name="netclj.genericsupport/new-dictionary"><code>new-dictionary</code></a></h2>
+<pre><code class="lang-clojure">(new-dictionary key-class value-class)
+(new-dictionary key-class value-class entries)
+</code></pre>
+<p>Function.</p>
+<p>Creates a System.Collections.Generic.Dictionary&lt;TKey, TValue&gt;, where TKey is key-class and
+TValue is value-class, optionally with the initial entries: a map or a sequence of [key value]
+pairs, whose keys and values must be instances of reflected classes:</p>
+<pre><code>(new-dictionary system.Object system.Object [[k1 v1] [k2 v2]])
+</code></pre>
+<p>The result is a Dictionary_2.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L599-L612">Source</a></sub></p>
 <h2 id="new-generic"><a name="netclj.genericsupport/new-generic"><code>new-generic</code></a></h2>
 <pre><code class="lang-clojure">(new-generic super type-args)
 (new-generic super type-args impls)
@@ -109,7 +249,43 @@ Super&lt;TypeArg1, ...&gt;. Methods named in <code>impls</code> are overridden a
 <p>Creates an instance of an anonymous-like subclass of super parameterized with type-args
 (a vector of classes). impls maps a method name to the fn that implements it, e.g.
 {&quot;Invoke&quot; (fn [x y] 0)}; the fn receives the (boxed) arguments of the method.</p>
-<p><sub><a href="https://github.com/masesgroup/NetClj/blob/a7ee58a32fa9f41fe620b28b5fa05d7ca6e096f6abf98d8a7bd8043e5de377fc/src/jvm/clojure/netclj/GenericSupport.clj#L182-L192">Source</a></sub></p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L197-L211">Source</a></sub></p>
+<h2 id="new-generic-with"><a name="netclj.genericsupport/new-generic-with"><code>new-generic-with</code></a></h2>
+<pre><code class="lang-clojure">(new-generic-with super type-args ctor-types ctor-args)
+</code></pre>
+<p>Function.</p>
+<p>As new-generic, for a constructor of super that takes arguments: ctor-types are the classes of its
+parameters, as the erased signature declares them (interfaces and classes, not the type variables),
+and ctor-args the values:</p>
+<pre><code>(new-generic-with List_1 [system.Object] [IEnumerable_1] [enumerable])
+</code></pre>
+<p>Only reference types are supported. IllegalArgumentException if the constructor does not exist, or
+if the number of the arguments is not the one of the types.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L213-L236">Source</a></sub></p>
+<h2 id="new-hash-set"><a name="netclj.genericsupport/new-hash-set"><code>new-hash-set</code></a></h2>
+<pre><code class="lang-clojure">(new-hash-set elem-class)
+(new-hash-set elem-class elems)
+</code></pre>
+<p>Function.</p>
+<p>Creates a System.Collections.Generic.HashSet<t>, where T is elem-class, optionally with the
+initial elements elems: (new-hash-set system.Object [a b]). The elements follow the rules of
+new-list, and the result is a HashSet_1.</t></p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L588-L597">Source</a></sub></p>
+<h2 id="new-list"><a name="netclj.genericsupport/new-list"><code>new-list</code></a></h2>
+<pre><code class="lang-clojure">(new-list elem-class)
+(new-list elem-class elems)
+</code></pre>
+<p>Function.</p>
+<p>Creates a System.Collections.Generic.List<t>, where T is elem-class (a reflected class, for
+example system.Object or system.UInt32, or a native type: :int, :string, ...), optionally with the
+initial elements of the collection elems, whose items must be instances of reflected classes, or
+native values if T is a native type:</t></p>
+<pre><code>(new-list system.Object)
+(new-list system.UInt32 [(UInt32/Parse &quot;1&quot;) (UInt32/Parse &quot;2&quot;)])
+(new-list :int [1 2 3])
+</code></pre>
+<p>The result is a List_1: hint it as such to call its methods.</p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/GenericSupport.clj#L570-L586">Source</a></sub></p>
 <hr>
 <h1 id="netcljnetclj"><a name="netclj.netclj">netclj.NetClj</a></h1>
 <p>Entry point of NetClj: initialization of JCOReflector, and so of JCOBridge.</p>
@@ -125,7 +301,7 @@ the JCOReflector class has the same name in all of them.</p>
 <p>Function.</p>
 <p>Forwards the command line arguments to JCOReflector/init, which hands them to JCOBridge.
 <code>args</code> is a sequence of strings (the <code>&amp; args</code> of -main, possibly nil).</p>
-<p><sub><a href="https://github.com/masesgroup/NetClj/blob/a7ee58a32fa9f41fe620b28b5fa05d7ca6e096f6abf98d8a7bd8043e5de377fc/src/jvm/clojure/netclj/NetClj.clj#L33-L39">Source</a></sub></p>
+<p><sub><a href="https://github.com/masesgroup/NetClj/blob/aa7df1a123f6308a449d4ea9261ead68a3cf41701cbe07bef88ab23cb334fdf3/src/jvm/clojure/netclj/NetClj.clj#L33-L39">Source</a></sub></p>
 
 </article>
 

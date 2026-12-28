@@ -43,6 +43,8 @@ generics.GenericComparisonDelegateSortsAList -preparedefaultrtandrun
 generics.GenericDelegateHelper -preparedefaultrtandrun
 generics.GenericCollections -preparedefaultrtandrun
 generics.GenericInvoke -preparedefaultrtandrun
+generics.GenericIteratorContract -preparedefaultrtandrun
+generics.GenericIteration -preparedefaultrtandrun
 generics.GenericLinq -preparedefaultrtandrun
 generics.GenericDictionaryWithTwoTypeArguments -preparedefaultrtandrun
 generics.GenericExceptionExposesBoundType -preparedefaultrtandrun

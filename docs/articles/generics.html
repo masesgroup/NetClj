@@ -109,40 +109,267 @@
 </code></pre>
 <ul>
 <li><code>super</code> is the generated generic class to instantiate, for example <code>List_1</code> or <code>Comparison_1</code>.</li>
-<li><code>type-args</code> is a vector of classes, one for each type parameter, for example <code>[system.Object]</code>. Each one must satisfy the <code>IJCOBridgeReflected</code> bound: see <a href="#what-to-expect-from-the-generic-classes">What to expect from the generic classes</a>.</li>
-<li><code>impls</code> is an optional map from a method name to the Clojure function that implements it, for example <code>{&quot;Invoke&quot; (fn [x y] 0)}</code>. It is meant for delegates and for the classes whose virtual methods must be overridden from Clojure. The function receives the boxed arguments of the method.</li>
+<li><code>type-args</code> is a vector with one element for each type parameter, for example <code>[system.Object]</code>. An element is a class that satisfies the <code>IJCOBridgeReflected</code> bound (see <a href="#what-to-expect-from-the-generic-classes">What to expect from the generic classes</a>), or a native type given as a keyword or as its Java class: <code>[:int]</code>, <code>[String]</code> (see <a href="#the-native-types">The native types</a>).</li>
+<li><code>impls</code> is an optional map from a method name to the Clojure function that implements it, for example <code>{&quot;Invoke&quot; (fn [x y] 0)}</code>. It is meant for the classes whose virtual methods must be overridden from Clojure; for the delegates, which have the single method <code>Invoke</code>, use <a href="#the-delegate-function"><code>delegate</code></a>. The function receives the boxed arguments of the method.</li>
 </ul>
 <p>The return value is an instance of a public subclass of <code>super</code>, with a no-argument constructor and the <code>Signature</code> attribute <code>Super&lt;TypeArg1, ...&gt;</code>.</p>
+<h2 id="the-new-generic-with-function">The <code>new-generic-with</code> function</h2>
+<pre><code class="lang-clojure">(gs/new-generic-with super type-args ctor-types ctor-args)
+</code></pre>
+<p><code>new-generic</code> calls the no-argument constructor of <code>super</code>. <code>new-generic-with</code> is for the constructors that take arguments, such as the one of a collection that is created from another one, or the one of a dictionary that takes a comparer.</p>
+<ul>
+<li><code>ctor-types</code> are the classes of the parameters of the constructor, as its erased signature declares them: the interfaces and the classes, not the type variables. For <code>List&lt;T&gt;(IEnumerable&lt;T&gt;)</code> it is <code>IEnumerable_1</code>.</li>
+<li><code>ctor-args</code> are the values for those parameters.</li>
+<li>Only reference types are supported. An <code>IllegalArgumentException</code> is thrown for a primitive type, for a constructor that does not exist, or if the number of the arguments is not the one of the types.</li>
+<li>The generated class is cached for each class, type arguments and constructor types: a constructor with arguments does not reuse the class of the one without.</li>
+</ul>
+<pre><code class="lang-clojure">(let [source (gs/new-list system.Object [(system.Object.) (system.Object.)])
+      enumerable (gs/invoke-static IEnumerable_1 &quot;ToIEnumerable_1&quot; source)
+      ^List_1 copy (gs/new-generic-with List_1 [system.Object] [IEnumerable_1] [enumerable])]
+  (.getCount copy))                              ; =&gt; 2
+</code></pre>
+<p>The collections do not implement <code>IEnumerable_1</code> directly: the static <code>ToIEnumerable_1</code> of the interface returns the interface of the same .NET object. The other interfaces follow the same convention (<code>IList_1.ToIList_1</code>, ...).</p>
+<h2 id="the-delegate-function">The <code>delegate</code> function</h2>
+<pre><code class="lang-clojure">(gs/delegate super type-args f)
+</code></pre>
+<p>A generic delegate (<code>Comparison_1</code>, <code>Action_1</code>, <code>Predicate_1</code>, <code>Func_N</code>, ...) has the single method <code>Invoke</code>, so the <code>impls</code> map is not needed: <code>delegate</code> is <code>new-generic</code> with <code>{&quot;Invoke&quot; f}</code>.</p>
+<ul>
+<li><code>super</code> and <code>type-args</code> are the same as in <code>new-generic</code>.</li>
+<li><code>f</code> is the Clojure function that implements <code>Invoke</code>. It receives the boxed arguments (native values if the type arguments are native types) and its result is converted to the return type of <code>Invoke</code>: <code>void</code> discards it, <code>boolean</code> and <code>char</code> are unboxed, the other primitives go through <code>java.lang.Number</code>, and reference types are cast.</li>
+<li>The generated class is the one of <code>new-generic</code>, so delegates of the same class and type arguments share it.</li>
+<li>An <code>IllegalArgumentException</code> is thrown if <code>f</code> is not a function, or if <code>super</code> has no overridable <code>Invoke</code> method.</li>
+</ul>
+<h2 id="the-interfaces-implemented-from-clojure">The interfaces implemented from Clojure</h2>
+<pre><code class="lang-clojure">(gs/comparer type-arg f)
+(gs/equality-comparer type-arg equals-fn hash-fn)
+(gs/disposable f)
+</code></pre>
+<p>For some .NET interfaces JCOReflector generates a <code>&lt;Interface&gt;Listener</code> class (<code>IComparer_1Listener</code>, <code>IEqualityComparer_1Listener</code>, <code>IDisposableListener</code>): an abstract class that implements the interface and forwards to Java the calls that come from .NET. The three functions create the instance of the listener from Clojure functions, with the generated class that <code>new-generic</code> builds.</p>
+<ul>
+<li><strong><code>comparer</code></strong> creates an <code>IComparer&lt;T&gt;</code>: <code>f</code> receives the two values and returns a number, negative, zero or positive.</li>
+<li><strong><code>equality-comparer</code></strong> creates an <code>IEqualityComparer&lt;T&gt;</code>: <code>equals-fn</code> receives two values and returns a boolean, <code>hash-fn</code> receives one value and returns an int. The result is passed to the constructors that take it, with <a href="#the-new-generic-with-function"><code>new-generic-with</code></a>.</li>
+<li><strong><code>disposable</code></strong> creates an <code>IDisposable</code> whose <code>Dispose</code> calls <code>f</code>, with no arguments. The interface for .NET is the <code>getJCOInstance</code> of the result.</li>
+<li><code>type-arg</code> is the reflected class of <code>T</code>, and the values that the functions receive are instances of that class: for example <code>system.Int32</code> with <code>getValue</code>, or <code>NetString</code>. If <code>type-arg</code> is a native type (<code>:int</code>, <code>:string</code>), the functions receive native values instead: <code>(gs/comparer :int (fn [x y] (compare y x)))</code>.</li>
+<li>The listeners are <code>AutoCloseable</code>: <code>with-open</code> closes them at the end of the use. Do not close one while .NET still uses it, as the comparer of a dictionary.</li>
+<li>Only the interfaces that have a listener can be implemented: today <code>IComparer&lt;T&gt;</code>, <code>IEqualityComparer&lt;T&gt;</code> and <code>IDisposable</code>.</li>
+<li>An <code>IllegalArgumentException</code> is thrown if an implementation is not a function, or if the class of the listener is not in the classpath.</li>
+</ul>
+<pre><code class="lang-clojure">;; a list sorted in descending order through Sort(IComparer_1)
+(with-open [descending (gs/comparer system.Int32
+                                    (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))]
+  (gs/invoke lst &quot;Sort&quot; descending))
+
+;; a dictionary whose keys are compared ignoring the case
+(let [ignore-case (gs/equality-comparer
+                   NetString
+                   (fn [x y] (.equalsIgnoreCase (.getValue ^NetString x) (.getValue ^NetString y)))
+                   (fn [v] (.hashCode (.toLowerCase (.getValue ^NetString v) java.util.Locale/ROOT))))
+      dict (gs/new-generic-with Dictionary_2 [NetString Int32] [IEqualityComparer_1] [ignore-case])]
+  (gs/invoke dict &quot;Add&quot; (NetString/valueOf &quot;abc&quot;) (Int32/valueOf 1))
+  (gs/invoke dict &quot;ContainsKey&quot; (NetString/valueOf &quot;ABC&quot;)))   ; =&gt; true
+</code></pre>
+<h2 id="the-collection-constructors">The collection constructors</h2>
+<pre><code class="lang-clojure">(gs/new-list elem-class)                  (gs/new-list elem-class elems)
+(gs/new-hash-set elem-class)              (gs/new-hash-set elem-class elems)
+(gs/new-dictionary key-class value-class) (gs/new-dictionary key-class value-class entries)
+</code></pre>
+<p>They create a <code>List&lt;T&gt;</code>, a <code>HashSet&lt;T&gt;</code> and a <code>Dictionary&lt;TKey, TValue&gt;</code>, optionally with the initial content.</p>
+<ul>
+<li>The type arguments are the ones of <code>new-generic</code>: reflected classes, such as <code>system.Object</code> or <code>system.UInt32</code>, or native types, such as <code>:int</code> or <code>:string</code>.</li>
+<li><code>elems</code> is any sequence of instances of reflected classes, or of native values if the type argument is a native type: <code>(gs/new-list :int [1 2 3])</code>. <code>entries</code> is a map or a sequence of <code>[key value]</code> pairs, with the same rule for keys and values. An element of another kind, such as a Clojure number for a list of <code>system.Object</code>, is rejected with an <code>IllegalArgumentException</code>.</li>
+<li>The elements are added with <a href="#the-invoke-and-invoke-static-functions"><code>invoke</code></a>, which selects the generic <code>Add(T)</code> or <code>Add(K, V)</code> and never the explicit-interface overload that Clojure would bind.</li>
+<li>The result is an instance of <code>List_1</code>, <code>HashSet_1</code> or <code>Dictionary_2</code>: hint it as such to call its methods.</li>
+<li>The classes are looked up by name when the function is called: the artifact of the runtime must be in the classpath, otherwise an <code>IllegalArgumentException</code> says which class is missing.</li>
+</ul>
+<h2 id="the-native-types">The native types</h2>
+<pre><code class="lang-clojure">(gs/new-list :int [1 2 3])
+(gs/new-dictionary :string :int {&quot;a&quot; 1 &quot;b&quot; 2})
+(gs/-&gt;net :int 42)        ; the wrapper of the native value
+(gs/-&gt;clj wrapper)        ; the Clojure value of a wrapper
+</code></pre>
+<p>The native types, such as <code>int</code> or <code>String</code>, cannot fill a type parameter, because every one is bounded by <code>IJCOBridgeReflected</code>. JCOReflector generates a reflected wrapper for each of them, and the helpers accept the native type in place of the wrapper, as a keyword or as its Java class:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Keyword</th>
+<th style="text-align: left;">Java class</th>
+<th style="text-align: left;">Reflected wrapper</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>:int</code></td>
+<td style="text-align: left;"><code>Integer</code></td>
+<td style="text-align: left;"><code>system.Int32</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:long</code></td>
+<td style="text-align: left;"><code>Long</code></td>
+<td style="text-align: left;"><code>system.Int64</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:short</code></td>
+<td style="text-align: left;"><code>Short</code></td>
+<td style="text-align: left;"><code>system.Int16</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:byte</code></td>
+<td style="text-align: left;"></td>
+<td style="text-align: left;"><code>system.Byte</code> (unsigned, from 0 to 255)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:double</code></td>
+<td style="text-align: left;"><code>Double</code></td>
+<td style="text-align: left;"><code>system.Double</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:single</code>, <code>:float</code></td>
+<td style="text-align: left;"><code>Float</code></td>
+<td style="text-align: left;"><code>system.Single</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:boolean</code></td>
+<td style="text-align: left;"><code>Boolean</code></td>
+<td style="text-align: left;"><code>system.Boolean</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:char</code></td>
+<td style="text-align: left;"><code>Character</code></td>
+<td style="text-align: left;"><code>system.Char</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>:string</code></td>
+<td style="text-align: left;"><code>String</code></td>
+<td style="text-align: left;"><code>NetString</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Every function that takes type arguments (<code>new-generic</code>, <code>new-generic-with</code>, <code>delegate</code>, the collection constructors, the comparers) accepts them. The <code>Signature</code> of the generated class names the wrapper, which is what JCOBridge reads. The wrapper classes can still be used directly.</li>
+<li>With a native type argument the values are native. The initial elements of the collections are, and so are the arguments of <a href="#the-invoke-and-invoke-static-functions"><code>invoke</code></a> for the parameters declared with the type variable: <code>(gs/invoke lst &quot;Add&quot; 4)</code> on a list of <code>:int</code>. The conversion is based on the type arguments in the signature of the class that was created.</li>
+<li><code>-&gt;net</code> converts a native value into the wrapper of the type given, and returns a value that is already reflected as it is. <code>-&gt;clj</code> converts a wrapper into the Clojure value, and any other value is returned as it is. <code>system.Byte</code>, which is unsigned, gives a number from 0 to 255, and <code>system.Single</code> gives a double.</li>
+<li>An <code>IllegalArgumentException</code> is thrown for an unknown keyword, for a value of another kind (a string for <code>:int</code>, or a decimal, since the integral types take integral values only) and for a value out of range (<code>300</code> for <code>:byte</code>, <code>5000000000</code> for <code>:int</code>).</li>
+<li>The Clojure functions that .NET calls (those of <code>delegate</code>, <code>comparer</code>, <code>equality-comparer</code> and the <code>impls</code> of <code>new-generic</code>) receive native values when the type argument is a native type, and return the native value for the result declared with the type variable: see <a href="#native-values-in-the-callbacks">Native values in the callbacks</a>.</li>
+</ul>
+<pre><code class="lang-clojure">(let [lst (gs/new-list :int [1 2 3])]
+  (gs/invoke lst &quot;Add&quot; 4)
+  [(.getCount ^List_1 lst)                       ; =&gt; 4
+   (gs/invoke lst &quot;Contains&quot; 4)                  ; =&gt; true
+   (gs/-&gt;clj (gs/-&gt;net :byte 200))])             ; =&gt; 200
+</code></pre>
+<h3 id="native-values-in-the-callbacks">Native values in the callbacks</h3>
+<p>The conversion is chosen by the way the type argument is given:</p>
+<ul>
+<li>a native type (<code>:int</code>, <code>Integer</code>, ...): the function receives native values, and returns a native value for a result declared with the type variable;</li>
+<li>a wrapper class (<code>system.Int32</code>): the function receives and returns the wrappers, as before.</li>
+</ul>
+<pre><code class="lang-clojure">;; native values: the type is a keyword
+(gs/comparer :int (fn [x y] (compare y x)))
+;; the wrappers: the type is the class
+(gs/comparer system.Int32 (fn [x y] (compare (.getValue ^Int32 y) (.getValue ^Int32 x))))
+
+;; a Func&lt;int, bool&gt;: the native boolean becomes the wrapper that the result of the delegate needs
+(gs/delegate Func_2 [:int :boolean] (fn [x] (&gt; x 1)))
+</code></pre>
+<p>The conversion is done once, when the object is created: the arguments declared with the type variable of a native type go through <code>-&gt;clj</code>, and the result, if declared with one (the <code>TResult</code> of <code>Func&lt;T,TResult&gt;</code>), through <code>-&gt;net</code>. The primitive results (<code>int</code> of <code>Compare</code>, <code>boolean</code> of <code>Predicate</code> and <code>EqualsGeneric</code>) are not affected. It applies to the methods declared by the class that is passed to <code>new-generic</code>: for a method inherited from a superclass with its own type variables nothing is converted.</p>
+<h2 id="the-invoke-and-invoke-static-functions">The <code>invoke</code> and <code>invoke-static</code> functions</h2>
+<pre><code class="lang-clojure">(gs/invoke obj method-name &amp; args)
+(gs/invoke-static cls method-name &amp; args)
+</code></pre>
+<p>Clojure sees only the erased signatures of the generated generic classes, so a call written with the plain interop can be bound to an overload that <code>javac</code> would not select. <code>invoke</code> calls an instance method with the overload that <code>javac</code> would select, and <code>invoke-static</code> does the same for a static method of the class <code>cls</code>:</p>
+<pre><code class="lang-clojure">(gs/invoke lst &quot;Add&quot; (system.Object.))   ; no type hint on the argument
+(gs/invoke lst &quot;Sort&quot; comparison)        ; no reflection by hand
+(gs/invoke lst &quot;Insert&quot; 0 x)             ; a Clojure number for an int parameter
+(gs/invoke-static UInt32 &quot;Parse&quot; &quot;7&quot;)
+</code></pre>
+<p>The method is selected in three steps:</p>
+<ol>
+<li>Among the public methods with that name, the ones with the same number of parameters and with classes compatible with the arguments. <code>nil</code> matches any reference type, and a Clojure number is accepted, and converted, for the primitive parameters.</li>
+<li>The methods declared with the type variables of the class, such as <code>Add(T)</code> or <code>Add(K, V)</code>, win over the others. The explicit-interface overloads, which Clojure finds more specific because of the erasure and which throw <code>UnsupportedOperationException</code>, are never chosen.</li>
+<li>Among the remaining ones, the most specific.</li>
+</ol>
+<p>The other rules:</p>
+<ul>
+<li>An <code>IllegalArgumentException</code> that lists the candidates is thrown if no method is applicable, or if several are and none is more specific.</li>
+<li>The selected method is cached for each class, method name and classes of the arguments, so the same call shape does not search it again.</li>
+<li>The value returned is the one of the method, <code>nil</code> for <code>void</code>. The exceptions of the .NET side are rethrown as they are.</li>
+</ul>
+<h2 id="iterating-the-collections">Iterating the collections</h2>
+<p>The generated classes of the enumerable .NET types (<code>List_1</code>, <code>HashSet_1</code>, <code>Dictionary_2</code>, ...) are <code>java.lang.Iterable</code>: the Clojure functions on the sequences work on them with no helper.</p>
+<pre><code class="lang-clojure">(let [lst (gs/new-list :int [1 2 3])]
+  (count (seq lst))                    ; =&gt; 3
+  (count (into [] lst))                ; =&gt; 3
+  (reduce (fn [n _] (inc n)) 0 lst))   ; =&gt; 3, as map, doseq and the other sequence functions
+</code></pre>
+<ul>
+<li>A dictionary gives one element for each entry. The order of a hash set or of a dictionary is not specified.</li>
+<li><code>count</code> does not work directly on an <code>Iterable</code> that is not a <code>Collection</code>: use <code>(count (seq x))</code>, or <code>reduce</code>.</li>
+<li>A collection can be iterated more than once: each iteration asks .NET for a new enumerator.</li>
+<li><strong>Typed iteration.</strong> The <code>asIterable</code> of an <code>IEnumerable_1</code> (see <a href="#linq"><code>as-enumerable</code></a>) gives the elements as the reflected class of the type argument: <code>(reduce (fn [sum ^Int32 item] (+ sum (.getValue item))) 0 (gs/invoke numbers &quot;asIterable&quot;))</code>. The <code>IEnumerable_1</code> itself is an <code>Iterable</code> too, with untyped elements. Both iterate the result of a LINQ query.</li>
+<li><strong>A failure of the .NET enumerator is an exception</strong>, not the end of the elements: changing a list while it is iterated makes the loop fail with a <code>RuntimeException</code>, in the typed and in the untyped iteration.</li>
+<li>Each step of the iteration goes through the bridge: for a large collection, a query evaluated on the .NET side (see <a href="#linq">LINQ</a>) is cheaper than a sequence built in Clojure.</li>
+<li>The Java <code>Iterator</code> follows its contract: <code>hasNext()</code> does not move the iterator, and <code>next()</code> works without a previous <code>hasNext()</code>. This needs the runtime embedded in JCOReflector 2.0.1.0: with the previous ones the enumerator was moved by <code>hasNext()</code>, and <code>seq</code> lost the first element.</li>
+</ul>
+<h3 id="java-collections-seen-by-net">Java collections seen by .NET</h3>
+<pre><code class="lang-clojure">(gs/enumerable type-arg coll)
+
+(gs/invoke lst &quot;AddRange&quot; (gs/enumerable :int [1 2 3]))
+</code></pre>
+<p><code>enumerable</code> creates a <code>System.Collections.Generic.IEnumerable&lt;T&gt;</code> over a Java or Clojure collection, which .NET can enumerate: it is the argument that methods such as <code>AddRange</code> take.</p>
+<ul>
+<li><code>coll</code> is any <code>Iterable</code>: a Clojure vector or sequence, a Java list. <code>type-arg</code> is the reflected class of the elements (<code>system.Int32</code>) or a native type (<code>:int</code>, <code>:string</code>); with a native type the items of <code>coll</code> are native values, converted to the wrapper when .NET enumerates them.</li>
+<li>.NET enumerates <code>coll</code> when the result is used, and can do it more than once: the same <code>enumerable</code> can be passed to two calls of <code>AddRange</code>.</li>
+<li>An exception thrown by <code>coll</code> reaches the .NET code that enumerates it, and so the caller of that code, with its message.</li>
+</ul>
+<h2 id="linq">LINQ</h2>
+<p><code>System.Linq.Enumerable</code> is reflected as a class of static generic methods: <code>invoke-static</code> selects the overload and <a href="#the-delegate-function"><code>delegate</code></a> creates the delegates.</p>
+<pre><code class="lang-clojure">(import '[system Func_2 UInt32]
+        '[system.linq Enumerable])
+
+(let [numbers (gs/new-list system.UInt32 (map #(gs/invoke-static UInt32 &quot;Parse&quot; (str %)) [1 2 3 4 5]))
+      source  (gs/as-enumerable numbers)
+      two     (gs/invoke-static UInt32 &quot;Parse&quot; &quot;2&quot;)
+      above   (gs/delegate Func_2 [system.UInt32 :boolean]
+                           (fn [x] (pos? (.CompareTo ^UInt32 x two))))
+      result  (gs/invoke-static Enumerable &quot;Where&quot; source above)]
+  (gs/invoke-static Enumerable &quot;Count&quot; result))   ; =&gt; 3
+</code></pre>
+<ul>
+<li><strong>The source</strong> is an <code>IEnumerable_1</code>, which the collections do not implement directly: <code>(gs/as-enumerable coll)</code> gives the interface of the same .NET object (it wraps its <code>getJCOInstance</code> in an <code>IEnumerable_1Implementation</code>). A Java or Clojure collection becomes one with <a href="#java-collections-seen-by-net"><code>enumerable</code></a>.</li>
+<li><strong>The delegates</strong> have the element type among their type arguments: <code>Func_2 [system.UInt32 :boolean]</code> for a list of <code>UInt32</code>. The result of <code>Func&lt;T,TResult&gt;</code> is declared with the type variable <code>TResult</code>: with a native type, as <code>:boolean</code> or <code>:int</code>, the library converts the value of the Clojure function into the wrapper that .NET needs (see <a href="#native-values-in-the-callbacks">Native values in the callbacks</a>).</li>
+<li><strong>The queries are lazy</strong>: <code>Where</code> and <code>Select</code> return a sequence that .NET evaluates when it is enumerated, and that is when the Clojure functions run. <code>Count</code> and <code>ToList</code> of <code>Enumerable</code> evaluate the query on the .NET side, with no iteration from Java.</li>
+<li><strong>The overloads</strong> <code>Where(Func_2)</code> and <code>Where(Func_3)</code>, where the second takes the index, have the same arity: the class of the delegate decides. A <code>nil</code> predicate matches both and is an error that lists them.</li>
+<li><strong>A delegate whose result is a type without a native Java counterpart</strong>, such as <code>UInt32</code>, cannot return its value to .NET: the bridge reports <code>Non primitive convertible object</code>. A projection of <code>Select</code> is to a native type, as <code>:int</code>.</li>
+</ul>
 <h2 id="examples">Examples</h2>
 <pre><code class="lang-clojure">(ns example
   (:require [netclj.GenericSupport :as gs])
-  (:import [org.mases.jcobridge.netreflection IJCOBridgeReflected]
-           [system Comparison_1]
+  (:import [system Comparison_1]
            [system.collections.generic Dictionary_2 List_1]))
 
 ;; a List&lt;System.Object&gt;
-(let [^List_1 lst (gs/new-generic List_1 [system.Object])
-      a (system.Object.)]
-  ;; see &quot;Overload resolution&quot; below for the type hint
-  (.Add lst ^IJCOBridgeReflected a)
-  (.getCount lst))                              ; =&gt; 1
+(let [lst (gs/new-generic List_1 [system.Object])]
+  ;; invoke selects the right Add: see &quot;The invoke and invoke-static functions&quot;
+  (gs/invoke lst &quot;Add&quot; (system.Object.))
+  (.getCount ^List_1 lst))                      ; =&gt; 1
 
 ;; a Dictionary&lt;System.Object, System.Object&gt;: one type argument for each type parameter
-(let [^Dictionary_2 dict (gs/new-generic Dictionary_2 [system.Object system.Object])]
-  (.Add dict ^IJCOBridgeReflected (system.Object.) ^IJCOBridgeReflected (system.Object.))
-  (.getCount dict))                             ; =&gt; 1
+(let [dict (gs/new-generic Dictionary_2 [system.Object system.Object])]
+  (gs/invoke dict &quot;Add&quot; (system.Object.) (system.Object.))
+  (.getCount ^Dictionary_2 dict))               ; =&gt; 1
+
+;; the same collections with the constructors: the initial elements are added with the right Add
+(let [^List_1 lst (gs/new-list system.Object [(system.Object.)])
+      ^Dictionary_2 dict (gs/new-dictionary system.Object system.Object
+                                            [[(system.Object.) (system.Object.)]])]
+  [(.getCount lst) (.getCount dict)])           ; =&gt; [1 1]
 
 ;; a Comparison&lt;System.Object&gt; delegate implemented by a Clojure function
 (def comparison
-  (gs/new-generic Comparison_1 [system.Object]
-                  {&quot;Invoke&quot; (fn [x y] 0)}))
+  (gs/delegate Comparison_1 [system.Object] (fn [x y] 0)))
 </code></pre>
-<p>A generic delegate is created in the same way as a generic class: the helper is all that is needed, whichever base class is involved. The delegate can be passed to the .NET methods that take it, for example <code>List&lt;T&gt;.Sort</code>: this call is the one that needs the selection by reflection described in <a href="#limits-of-the-helper">Overload resolution</a>, because Clojure would bind it to <code>Sort(IComparer_1)</code>:</p>
-<pre><code class="lang-clojure">(let [sort-method (.getMethod List_1 &quot;Sort&quot; (into-array Class [Comparison_1]))]
-  (try
-    (.invoke sort-method lst (object-array [comparison]))
-    (catch java.lang.reflect.InvocationTargetException e
-      (throw (.getCause e)))))
+<p>A generic delegate is created with <code>delegate</code>, which is a shortcut of <code>new-generic</code> with the <code>Invoke</code> method as the only entry of <code>impls</code>. The delegate can be passed to the .NET methods that take it, for example <code>List&lt;T&gt;.Sort</code>, through <code>invoke</code>, which selects <code>Sort(Comparison_1)</code> where Clojure would bind the plain call to <code>Sort(IComparer_1)</code>:</p>
+<pre><code class="lang-clojure">(gs/invoke lst &quot;Sort&quot; comparison)
 </code></pre>
 <p>The tests in <code>tests/jvm/generics</code> are complete, runnable examples of these idioms.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -157,7 +384,7 @@
 <p>The rules are those of the classes generated by JCOReflector, and they are the same for every language. The ones that matter most when writing Clojure:</p>
 <ul>
 <li><strong>Naming.</strong> A generic type has the suffix <code>_&lt;number of type parameters&gt;</code> (<code>List_1</code>, <code>Dictionary_2</code>), to distinguish types with the same name and a different number of parameters.</li>
-<li><strong>Type arguments are reflected classes.</strong> Every type parameter is bounded by <code>IJCOBridgeReflected</code>, the marker interface of the generated classes, and this is what allows the type argument to cross the bridge. A plain Java type, such as <code>java.lang.String</code>, or a Java primitive cannot be a type argument: <code>System.String</code> and the native-mapped .NET primitives are mapped onto them. A value type that has no Java equivalent, such as <code>UInt32</code>, is a generated class and can be a type argument; the wrappers of the other primitives are <code>system.Boolean</code>, <code>system.Byte</code>, <code>system.Double</code>, <code>system.Float</code>, <code>system.Int16</code>, <code>system.Int32</code> and <code>system.Int64</code>.</li>
+<li><strong>Type arguments are reflected classes.</strong> Every type parameter is bounded by <code>IJCOBridgeReflected</code>, the marker interface of the generated classes, and this is what allows the type argument to cross the bridge. A plain Java type, such as <code>java.lang.String</code>, or a Java primitive cannot be a type argument as it is: the helpers accept it, or a keyword such as <code>:int</code>, and use the reflected wrapper in its place (see <a href="#the-native-types">The native types</a>). A value type that has no Java equivalent, such as <code>UInt32</code>, is a generated class and can be a type argument; the wrappers of the other primitives are <code>system.Boolean</code>, <code>system.Byte</code>, <code>system.Char</code>, <code>system.Double</code>, <code>system.Int16</code>, <code>system.Int32</code>, <code>system.Int64</code> and <code>system.Single</code>, and <code>NetString</code> for the strings.</li>
 <li><strong>Raw types.</strong> When a .NET type fixes a type argument that the bound does not allow (for example <code>KeyedCollection&lt;string, TItem&gt;</code>), the reference is generated without type arguments: the class is usable, but loses the type information on that reference.</li>
 <li><strong>Exceptions are not generic.</strong> A .NET generic exception is generated as a plain class, and the member that would return the type parameter returns <code>IJCOBridgeReflected</code>.</li>
 <li><strong><code>ref</code> and <code>out</code> parameters</strong> are passed through <code>JCORefOut</code>, with an existing instance supplied by the caller. The result of the call comes back through that instance.</li>
@@ -167,10 +394,12 @@
 <p>The members of a class mirror the framework the artifact was generated from: a member that does not exist on .NET Framework, such as <code>Dictionary&lt;TKey,TValue&gt;.TryAdd</code>, is not offered by the <code>net462</code> artifact.</p>
 <h2 id="limits-of-the-helper">Limits of the helper</h2>
 <ul>
-<li><strong>No-argument constructor only.</strong> <code>new-generic</code> calls the constructor without arguments of the generated class: the constructors with arguments, such as the one of <code>Dictionary&lt;TKey,TValue&gt;</code> that takes a capacity, are not reachable through it.</li>
+<li><strong>The result of a delegate.</strong> A delegate whose result is declared with a type parameter returns to .NET only the types that have a native Java counterpart (<code>:int</code>, <code>:string</code>, <code>:boolean</code>, ...): a wrapper of a type without one, such as <code>UInt32</code>, is not converted by the bridge. See <a href="#linq">LINQ</a>.</li>
+<li><strong>Constructors with arguments take reference types.</strong> <code>new-generic</code> calls the constructor without arguments; <a href="#the-new-generic-with-function"><code>new-generic-with</code></a> reaches the ones with arguments, but only if their parameters are reference types: a primitive parameter, such as the capacity of <code>Dictionary&lt;TKey,TValue&gt;</code>, is not supported.</li>
 <li><strong>Plain type arguments only.</strong> The generated <code>Signature</code> lists every type argument as a simple class, so a parameterized type argument (<code>List&lt;List&lt;Foo&gt;&gt;</code>) cannot be expressed. JCOReflector agrees: it throws an <code>IllegalArgumentException</code> (&quot;unsupported generic argument&quot;) for anything that is not a plain class.</li>
 <li><strong>Overrides are selected by name.</strong> If several overridable methods have the same name, the helper picks the first non-bridge one it finds in the hierarchy: one entry of <code>impls</code> cannot target a specific overload.</li>
-<li><strong>Overload resolution.</strong> Clojure sees only the erased signatures, so a call that <code>javac</code> resolves through the generic parameter (<code>Add(T)</code>) can be bound by Clojure to a more specific overload, for example an explicit-interface <code>Add(...)</code>, which throws <code>UnsupportedOperationException</code>. Hinting the arguments as <code>IJCOBridgeReflected</code>, as in the examples, forces the intended overload. When no hint is enough (<code>List_1.Sort</code> with a <code>Comparison_1</code>), select the method by reflection.</li>
+<li><strong>Overload resolution with the plain interop.</strong> A call written with the plain interop, such as <code>(.Add lst x)</code>, can be bound by Clojure to a more specific overload than the one <code>javac</code> selects through the generic parameter (<code>Add(T)</code>): an explicit-interface <code>Add(...)</code>, which throws <code>UnsupportedOperationException</code>. Use <a href="#the-invoke-and-invoke-static-functions"><code>invoke</code></a>, or hint the argument as <code>IJCOBridgeReflected</code> on a local (a hint on the constructor call itself, as in <code>^IJCOBridgeReflected (system.Object.)</code>, is ignored by the compiler).</li>
+<li><strong><code>invoke</code> and equally specific overloads.</strong> The method is selected by the classes of the arguments at runtime. If several overloads are applicable and none is more specific, for example <code>nil</code> for <code>Sort(Comparison_1)</code> or <code>Sort(IComparer_1)</code>, the call is an error that lists them: pass an instance of the intended class.</li>
 <li><strong>Instances only.</strong> The helper does not make reachable the static members or the method-level type parameters that JCOReflector does not reflect.</li>
 <li><strong>It may change.</strong> The helper is new and the generics support of JCOReflector is experimental.</li>
 </ul>

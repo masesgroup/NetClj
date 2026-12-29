@@ -34,6 +34,13 @@
   (when-not (= expected actual)
     (throw (AssertionError. (str what ": expected " expected ", was " actual)))))
 
+;; the name of the test that fails is in the message
+(defn- run [test-name f]
+  (try
+    (f)
+    (catch Throwable t
+      (throw (RuntimeException. (str test-name " failed: " t) t)))))
+
 (defn- delay-task [ms]
   (gs/invoke-static Task "Delay" ms))
 
@@ -106,13 +113,13 @@
 (defn -main [& args]
   (netclj/init args)
   (try
-    (test-await-gives-the-result)
-    (test-await-with-a-timeout)
-    (test-failure-of-the-task)
-    (test-cancellation-of-the-task)
-    (test-future-as-a-task)
-    (test-concurrent-tasks)
-    (test-continuation)
+    (run "await-gives-the-result" test-await-gives-the-result)
+    (run "await-with-a-timeout" test-await-with-a-timeout)
+    (run "failure-of-the-task" test-failure-of-the-task)
+    (run "cancellation-of-the-task" test-cancellation-of-the-task)
+    (run "future-as-a-task" test-future-as-a-task)
+    (run "concurrent-tasks" test-concurrent-tasks)
+    (run "continuation" test-continuation)
     (Console/WriteLine "Exiting with success")
     (Environment/Exit 0)
     (catch Throwable tre

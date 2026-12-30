@@ -34,13 +34,6 @@
   (when-not (= expected actual)
     (throw (AssertionError. (str what ": expected " expected ", was " actual)))))
 
-;; the name of the test that fails is in the message
-(defn- run [test-name f]
-  (try
-    (f)
-    (catch Throwable t
-      (throw (RuntimeException. (str test-name " failed: " t) t)))))
-
 (defn- delay-task [ms]
   (gs/invoke-static Task "Delay" ms))
 
@@ -110,18 +103,31 @@
     (assert-equals "the continuation is called" true (.await latch 10 TimeUnit/SECONDS))
     (assert-equals "on another thread" true (not (identical? caller @on-thread)))))
 
+;; all the tests run, and the ones that fail are listed at the end: the first failure does not hide the others
 (defn -main [& args]
   (netclj/init args)
   (try
-    (run "await-gives-the-result" test-await-gives-the-result)
-    (run "await-with-a-timeout" test-await-with-a-timeout)
-    (run "failure-of-the-task" test-failure-of-the-task)
-    (run "cancellation-of-the-task" test-cancellation-of-the-task)
-    (run "future-as-a-task" test-future-as-a-task)
-    (run "concurrent-tasks" test-concurrent-tasks)
-    (run "continuation" test-continuation)
-    (Console/WriteLine "Exiting with success")
-    (Environment/Exit 0)
+    (let [tests    [["await-gives-the-result" test-await-gives-the-result]
+                    ["await-with-a-timeout" test-await-with-a-timeout]
+                    ["failure-of-the-task" test-failure-of-the-task]
+                    ["cancellation-of-the-task" test-cancellation-of-the-task]
+                    ["future-as-a-task" test-future-as-a-task]
+                    ["concurrent-tasks" test-concurrent-tasks]
+                    ["continuation" test-continuation]]
+          failures (vec (keep (fn [[test-name f]]
+                                (try
+                                  (f)
+                                  nil
+                                  (catch Throwable t
+                                    (println (str "FAILED " test-name ": " t))
+                                    (.printStackTrace t)
+                                    test-name)))
+                              tests))]
+      (if (seq failures)
+        (do (println (str "Failed tests: " failures))
+            (System/exit -1))
+        (do (Console/WriteLine "Exiting with success")
+            (Environment/Exit 0))))
     (catch Throwable tre
       (.printStackTrace tre)
       (System/exit -1))))

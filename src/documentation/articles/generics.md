@@ -256,6 +256,35 @@ The generated classes of the enumerable .NET types (`List_1`, `HashSet_1`, `Dict
 - **The overloads** `Where(Func_2)` and `Where(Func_3)`, where the second takes the index, have the same arity: the class of the delegate decides. A `nil` predicate matches both and is an error that lists them.
 - **A delegate whose result is a type without a native Java counterpart**, such as `UInt32`, cannot return its value to .NET: the bridge reports `Non primitive convertible object`. A projection of `Select` is to a native type, as `:int`.
 
+## Tasks
+
+```clojure
+(gs/await task)
+(gs/await task timeout-ms)
+(gs/->task future)
+(gs/->task future type-arg)
+```
+
+The asynchronous .NET methods return a `Task` or a `Task<T>`. JCOReflector sees a task as a `CompletableFuture` (`NetTasks.toFuture`) and a Java future as a task (`NetTasks.toTask`); the two functions add what the Clojure code still has to do by hand with them.
+
+- **`await`** waits for the task and gives its result: the native value if the type of the result is a native one (`Task<Int32>` gives `5`, as [`->clj`](#the-native-types)), `nil` for a task without a result. The failure of the task is thrown as the exception of its cause, a `NetTaskException` with the description of the .NET exception, and not as the `ExecutionException` that wraps it. The cancellation is a `CancellationException`, and with a timeout in milliseconds an expired wait is a `TimeoutException`. The future of `NetTasks.toFuture` is a `java.util.concurrent.Future`, so `deref` waits for it too.
+- **`->task`** makes a task that completes as a future does. `future` is a `CompletableFuture` or any other `java.util.concurrent.Future`, such as the one of a Clojure `future`: the second is waited for by a thread of the common pool of Java. With `type-arg` the task has a result of that type (`Task<T>`, with a reflected class or a native type: with a native type the result of the future is a native value, converted with [`->net`](#the-native-types)); without it, no result. The failure of the future is the failure of the task, with the description of the Java exception, and the cancellation of the future is the cancellation of the task.
+- **A continuation** implemented in Clojure is a delegate, created with [`delegate`](#the-delegate-function): `(gs/invoke task "ContinueWith" continuation)`. .NET calls it from a thread of its pool, so the dynamic bindings of the caller are not there, and the delegate has to stay referenced until the callback arrives.
+
+```clojure
+(import '[system Action_1]
+        '[system.threading.tasks Task])
+
+(gs/await (gs/invoke-static Task "Delay" 100))                       ; => nil
+(gs/await (gs/invoke-static Task "FromResult" (gs/->net :int 5)))    ; => 5
+(gs/await (gs/->task (future 7) :int))                               ; => 7
+
+(let [done         (promise)
+      continuation (gs/delegate Action_1 [Task] (fn [antecedent] (deliver done :finished)))]
+  (gs/invoke (gs/invoke-static Task "Delay" 50) "ContinueWith" continuation)
+  @done)                                                             ; => :finished
+```
+
 ## Examples
 
 ```clojure

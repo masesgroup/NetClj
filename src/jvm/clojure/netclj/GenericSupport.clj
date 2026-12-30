@@ -30,14 +30,18 @@
   Entry points: `new-generic` and `new-generic-with` (for the constructors that take arguments), `comparer`,
   `equality-comparer` and `disposable` for the interfaces implemented from Clojure, `delegate` for the generic delegates,
   `->net` and `->clj` for the native types (the type arguments can be given as `:int`, `:string`, ...),
-  `as-enumerable` and `enumerable` for the IEnumerable<T> of a .NET collection and of a Java one, `new-list`, `new-dictionary`
+  `as-enumerable` and `enumerable` for the IEnumerable<T> of a .NET collection and of a Java one,
+  `await` and `->task` for the .NET tasks, `new-list`, `new-dictionary`
   and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
   of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
   collection classes are looked up by name when the constructors are called."
+  (:refer-clojure :exclude [await])
   (:require [clojure.string :as string])
   (:import [clojure.asm ClassWriter Opcodes Type]
            [clojure.lang RT]
+           [java.util.concurrent CompletableFuture ExecutionException TimeUnit]
+           [java.util.function Function Supplier]
            [java.lang.reflect InvocationTargetException Method Modifier ParameterizedType TypeVariable]))
 
 (def ^:private cache (atom {}))
@@ -687,3 +691,54 @@
         items (if (native-wrapper? t) (map #(->net t %) coll) coll)]
     (new-generic-with (class-by-name "system.collections.generic.IEnumerable_1Listener")
                       [type-arg] [Iterable] [items])))
+
+(def ^:private net-tasks
+  (delay (class-by-name "org.mases.jcobridge.netreflection.NetTasks")))
+
+(defn await
+  "Waits for the .NET task (a Task or a Task_1) and gives its result: the native value if the type of the
+  result is a native one (->clj), nil for a task that has no result.
+
+    (await task)
+    (await task 1000)        ; with a timeout in milliseconds
+
+  The failure of the task is thrown as the exception of its cause (a NetTaskException with the description
+  of the .NET exception), not as the ExecutionException that wraps it; the cancellation is a
+  CancellationException and the timeout a TimeoutException. It uses NetTasks.toFuture: a Clojure
+  deref of that future waits as well."
+  ([task] (await task nil))
+  ([task timeout-ms]
+   (let [^CompletableFuture future (invoke-static @net-tasks "toFuture" task)
+         result (try
+                  (if timeout-ms
+                    (.get future (long timeout-ms) TimeUnit/MILLISECONDS)
+                    (.get future))
+                  (catch ExecutionException e
+                    (throw (or (.getCause e) e))))]
+     (->clj result))))
+
+(defn- completable ^CompletableFuture [f]
+  (cond
+    (instance? CompletableFuture f) f
+    (instance? java.util.concurrent.Future f) (CompletableFuture/supplyAsync (reify Supplier (get [_] @f)))
+    :else (throw (IllegalArgumentException. (str "Expected a future, got " (pr-str (class f)))))))
+
+(defn ->task
+  "A .NET task that completes as the future does. future is a CompletableFuture or any other
+  java.util.concurrent.Future, such as the one of a Clojure future. With type-arg the task has a
+  result of that type (Task<T>), where T is a reflected class or a native type: with a native type the
+  result of the future is a native value, converted with ->net.
+
+    (->task (CompletableFuture/completedFuture 42) :int)
+
+  Without type-arg the task has no result. The failure of the future is the failure of the task, and
+  its cancellation the cancellation of the task."
+  ([future]
+   (invoke-static @net-tasks "toTask" (completable future)))
+  ([future type-arg]
+   (let [t  (resolve-type-arg type-arg)
+         cf (completable future)
+         cf (if (native-wrapper? t)
+              (.thenApply cf (reify Function (apply [_ v] (->net t v))))
+              cf)]
+     (invoke-static @net-tasks "toTask" cf t))))

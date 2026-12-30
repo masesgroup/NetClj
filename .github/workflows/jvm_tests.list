@@ -18,6 +18,7 @@
 # -----------------------------------------------------------------------------
 
 # --- generics ----------------------------------------------------------------
+generics.GenericTasks -preparedefaultrtandrun
 generics.GenericEnumerables -preparedefaultrtandrun
 generics.GenericNativeCallbacks -preparedefaultrtandrun
 generics.GenericNativeTypes -preparedefaultrtandrun

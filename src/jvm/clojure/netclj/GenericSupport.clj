@@ -31,7 +31,7 @@
   `equality-comparer` and `disposable` for the interfaces implemented from Clojure, `delegate` for the generic delegates,
   `->net` and `->clj` for the native types (the type arguments can be given as `:int`, `:string`, ...),
   `as-enumerable` and `enumerable` for the IEnumerable<T> of a .NET collection and of a Java one,
-  `await` and `->task` for the .NET tasks, `new-list`, `new-dictionary`
+  `await` and `->task` for the .NET tasks, `invoke-generic` for the generic methods with explicit type arguments, `new-list`, `new-dictionary`
   and `new-hash-set` for the common collections, and `invoke` and `invoke-static` to call the methods
   of the generic instances with the overload that javac would select. The namespace does not depend on any JCOReflector
   runtime (net462, net10.0, net11.0): it only needs the JVM and the ASM bundled with Clojure, and the
@@ -657,6 +657,18 @@
   (check-fn "Dispose" f)
   (new-generic (class-by-name "system.IDisposableListener") [] {"Dispose" f}))
 
+(defn- new-reflected
+  "An instance of the reflected class cls for the object jco of the bridge: its constructor that takes it."
+  [^Class cls jco]
+  (let [ctor (or (first (filter (fn [^java.lang.reflect.Constructor c]
+                                  (let [params (.getParameterTypes c)]
+                                    (and (= 1 (alength params))
+                                         (.isAssignableFrom ^Class (aget params 0) (class jco)))))
+                                (.getConstructors cls)))
+                 (throw (IllegalArgumentException.
+                         (str "No constructor of " (.getName cls) " takes the object of the bridge"))))]
+    (.newInstance ^java.lang.reflect.Constructor ctor (object-array [jco]))))
+
 (defn as-enumerable
   "The System.Collections.Generic.IEnumerable<T> interface of the .NET collection coll, as the methods of
   System.Linq.Enumerable take it: the collections extend NetObjectEnumerable and do not implement
@@ -666,16 +678,8 @@
 
   The result is an Iterable, as the collections; its asIterable gives a typed iteration."
   [coll]
-  (let [cls  (class-by-name "system.collections.generic.IEnumerable_1Implementation")
-        jco  (invoke coll "getJCOInstance")
-        ctor (or (first (filter (fn [^java.lang.reflect.Constructor c]
-                                  (let [params (.getParameterTypes c)]
-                                    (and (= 1 (alength params))
-                                         (.isAssignableFrom ^Class (aget params 0) (class jco)))))
-                                (.getConstructors cls)))
-                 (throw (IllegalArgumentException.
-                         (str "No constructor of " (.getName cls) " takes the JCO instance"))))]
-    (.newInstance ^java.lang.reflect.Constructor ctor (object-array [jco]))))
+  (new-reflected (class-by-name "system.collections.generic.IEnumerable_1Implementation")
+                 (invoke coll "getJCOInstance")))
 
 (defn enumerable
   "A System.Collections.Generic.IEnumerable<T> over the Java or Clojure collection coll (an Iterable), where
@@ -742,3 +746,50 @@
               (.thenApply cf (reify Function (apply [_ v] (->net t v))))
               cf)]
      (invoke-static @net-tasks "toTask" cf t))))
+
+(def ^:private net-generic-method
+  (delay (class-by-name "org.mases.jcobridge.netreflection.NetGenericMethod")))
+
+(def ^:private delegate-base
+  (delay (try (class-by-name "org.mases.jcobridge.JCDelegate")
+              (catch IllegalArgumentException _ nil))))
+
+(defn- reflected-field [^Class cls field]
+  (try
+    (.get (.getField cls field) nil)
+    (catch NoSuchFieldException _
+      (throw (IllegalArgumentException.
+              (str (.getName cls) " is not a reflected class: it has no " field " field"))))))
+
+(defn- bridge-arg
+  "The argument as the bridge takes it: the object of .NET for a reflected value, the delegate and the
+  native values as they are."
+  [a]
+  (cond
+    (nil? a) nil
+    (and @delegate-base (.isInstance ^Class @delegate-base a)) a
+    (reflected? a) (invoke a "getJCOInstance")
+    :else a))
+
+(defn invoke-generic
+  "Calls the static generic method method-name of the reflected class cls with the type arguments type-args
+  (classes or native types), for the methods whose type arguments .NET cannot infer from the arguments:
+
+    (invoke-generic Enumerable \"Empty\" [:int] IEnumerable_1Implementation)
+    (invoke-generic Task \"FromException\" [:int] Task_1 exception)
+
+  result-class is the reflected class in which the result is wrapped (the implementation class, for an
+  interface); with nil the result is the object of the bridge. The reflected arguments are passed as
+  .NET objects. The methods whose type arguments are inferred, and those that have a non generic twin
+  (Task.FromException), do not need it: invoke-static and the plain calls work."
+  [^Class cls method-name type-args result-class & args]
+  (let [types  (into-array Class (resolve-type-args type-args))
+        handle (invoke-static @net-generic-method "invokeWithTypes"
+                              (reflected-field cls "className")
+                              (reflected-field cls "assemblyFullName")
+                              method-name
+                              types
+                              (object-array (map bridge-arg args)))]
+    (if (and result-class (some? handle))
+      (new-reflected result-class handle)
+      handle)))

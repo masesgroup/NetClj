@@ -200,6 +200,35 @@ The other rules:
 - The selected method is cached for each class, method name and classes of the arguments, so the same call shape does not search it again.
 - The value returned is the one of the method, `nil` for `void`. The exceptions of the .NET side are rethrown as they are.
 
+## Generic methods with explicit type arguments
+
+```clojure
+(gs/invoke-generic cls method-name type-args result-class & args)
+```
+
+For most of the static generic methods, such as `Enumerable.Where` or `Concat`, .NET infers the type arguments from the arguments and [`invoke-static`](#the-invoke-and-invoke-static-functions) is enough. It is not enough when the type argument is not among the arguments: `Enumerable.Empty<T>()` has none, `OfType<TResult>(IEnumerable)` takes a non generic collection, `Task.FromException<TResult>(exception)` takes only the exception. `invoke-generic` gives the type arguments explicitly.
+
+- `cls` is the reflected class of the method (`Enumerable`, `Task`); an `IllegalArgumentException` says so if it is not one.
+- `type-args` are the type arguments of the method, one for each type parameter: classes or [native types](#the-native-types) (`[:int]`).
+- `result-class` is the reflected class in which the result is wrapped, because the bridge gives the object of .NET and not a reflected one: `Task_1` for a `Task<T>`, and the implementation class for an interface (`IEnumerable_1Implementation` for an `IEnumerable<T>`). With `nil` the result is the object of the bridge as it is.
+- The reflected arguments are passed to .NET as its objects; the delegates and the native values as they are.
+- The methods that have a non generic twin with the same parameters, as `Task.FromException(exception)` and `Task.FromCanceled(token)`, do not need it: the generated code calls the right one, and the plain call works.
+- A reflected class of an exception, such as `system.InvalidOperationException`, is the Java exception that an error of .NET becomes: it has no .NET object behind, and cannot be passed as an argument. A .NET exception is created with the bridge, and wrapped in a `NetException` (see the test `GenericMethodTypes`).
+
+```clojure
+(import '[system.collections.generic IEnumerable_1Implementation]
+        '[system.linq Enumerable])
+
+;; Enumerable.Empty<int>(): the type is not among the arguments
+(let [empty (gs/invoke-generic Enumerable "Empty" [:int] IEnumerable_1Implementation)]
+  (gs/invoke-static Enumerable "Count" empty))                       ; => 0
+
+;; Enumerable.OfType<int>(IEnumerable): the elements of that type of a mixed list
+(let [mixed (gs/new-list system.Object [(gs/->net :int 1) (system.Object.) (gs/->net :int 2)])
+      ints  (gs/invoke-generic Enumerable "OfType" [:int] IEnumerable_1Implementation mixed)]
+  (gs/invoke-static Enumerable "Count" ints))                        ; => 2
+```
+
 ## Iterating the collections
 
 The generated classes of the enumerable .NET types (`List_1`, `HashSet_1`, `Dictionary_2`, ...) are `java.lang.Iterable`: the Clojure functions on the sequences work on them with no helper.

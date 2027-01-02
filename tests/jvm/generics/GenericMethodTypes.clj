@@ -25,7 +25,8 @@
   (:gen-class)
   (:require [netclj.GenericSupport :as gs]
             [netclj.NetClj :as netclj])
-  (:import [system Console Environment InvalidOperationException]
+  (:import [org.mases.jcobridge.netreflection JCOBridgeInstance NetException]
+           [system Console Environment]
            [system.collections.generic IEnumerable_1Implementation]
            [system.linq Enumerable]
            [system.threading.tasks Task Task_1]))
@@ -51,10 +52,14 @@
         ints  (gs/invoke-generic Enumerable "OfType" [:int] IEnumerable_1Implementation mixed)]
     (assert-equals "Count of OfType<Int32>" 2 (gs/invoke-static Enumerable "Count" ints))))
 
-;; Task.FromException<Int32>: a faulted Task<Int32>, with the exception as a reflected argument.
+;; Task.FromException<Int32>: a faulted Task<Int32>. The .NET exception is an object of the bridge wrapped in
+;; a NetException, a reflected argument: system.InvalidOperationException is the Java exception that a .NET
+;; error becomes, and has no .NET object behind.
 (defn- test-from-exception-of-a-type []
-  (let [exception (InvalidOperationException. "failed in .NET")
-        task      (gs/invoke-generic Task "FromException" [:int] Task_1 exception)
+  (let [exception (.NewObject (.GetType (JCOBridgeInstance/getInstance "mscorlib")
+                                        "System.InvalidOperationException, mscorlib")
+                              (object-array ["failed in .NET"]))
+        task      (gs/invoke-generic Task "FromException" [:int] Task_1 (NetException. ^Object exception))
         thrown    (try
                     (gs/await task 30000)
                     nil
